@@ -1,0 +1,12 @@
+# macOS
+.DS_Store
+
+# Xcode user-specific state
+*.xcuserstate
+xcuserdata/
+
+# Build & release artifacts
+build/
+dist/
+*.dmg
+DerivedData/
