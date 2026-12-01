@@ -58,8 +58,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            let image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Zap")
+            let image = NSImage(named: "MenuBarIcon")
+                ?? NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Zap")
             image?.isTemplate = true
+            image?.size = NSSize(width: 18, height: 18)
             button.image = image
             button.toolTip = "Zap 启动器"
         }
