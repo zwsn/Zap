@@ -11,114 +11,206 @@ public final class PanelCoordinator {
     private var clipboardPanel: FloatingPanel?
     private var settingsWindow: NSWindow?
 
-    private let launcherWidth: CGFloat = 660
-    private let clipboardSize = NSSize(width: 760, height: 480)
-    private var launcherTopY: CGFloat = 0
+    public static let shadowPadding: CGFloat = 28
+    private let clipboardCardSize = NSSize(width: 760, height: 480)
+
+    private var launcherToken: Int = 0
+    private var clipboardToken: Int = 0
 
     private init() {
-        launcherViewModel.onDismiss = { [weak self] in
-            self?.hideLauncher()
+        launcherViewModel.onDismiss = { [weak self] reason in
+            self?.hideLauncher(reason: reason)
         }
-        launcherViewModel.onHeightChange = { [weak self] newHeight in
-            self?.resizeLauncherPanel(toHeight: newHeight)
-        }
-        clipboardViewModel.onDismiss = { [weak self] in
-            self?.hideClipboard()
+        clipboardViewModel.onDismiss = { [weak self] reason in
+            self?.hideClipboard(reason: reason)
         }
     }
 
     // MARK: - Launcher Panel
 
     public func toggleLauncher() {
-        if let panel = launcherPanel, panel.isVisible {
-            hideLauncher()
+        if let panel = launcherPanel, panel.isVisible, launcherViewModel.visibilityPhase == .visible {
+            hideLauncher(reason: .cancel)
         } else {
             showLauncher()
         }
     }
 
     public func showLauncher() {
-        hideClipboard()
+        hideClipboard(reason: .cancel, immediate: true)
+
+        launcherToken += 1
+        let token = launcherToken
 
         let panel = ensureLauncherPanel()
+        positionLauncherCanvas(panel: panel)
+
+        launcherViewModel.visibilityPhase = .hidden
         launcherViewModel.prepareForDisplay()
 
-        let screen = activeScreen()
-        let visibleFrame = screen.visibleFrame
-        let height = launcherViewModel.preferredHeight
-        let x = visibleFrame.midX - launcherWidth / 2
-        let topY = visibleFrame.maxY - visibleFrame.height * 0.20
-        launcherTopY = topY
-        let y = topY - height
-
-        panel.setFrame(NSRect(x: x, y: y, width: launcherWidth, height: height), display: true)
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.launcherToken == token else { return }
+            self.launcherViewModel.visibilityPhase = .visible
+        }
     }
 
-    public func hideLauncher() {
+    public func hideLauncher(reason: PanelDismissReason = .cancel, immediate: Bool = false) {
         guard let panel = launcherPanel, panel.isVisible else { return }
-        panel.orderOut(nil)
-        IconCache.shared.clear()
+        if !immediate && (launcherViewModel.visibilityPhase == .dismissingCancel || launcherViewModel.visibilityPhase == .dismissingExecute) {
+            return
+        }
+
+        launcherToken += 1
+        let token = launcherToken
+
+        if immediate {
+            launcherViewModel.visibilityPhase = .hidden
+            panel.orderOut(nil)
+            IconCache.shared.clear()
+            return
+        }
+
+        let delay: TimeInterval
+        switch reason {
+        case .cancel:
+            launcherViewModel.visibilityPhase = .dismissingCancel
+            delay = 0.12
+        case .execute:
+            launcherViewModel.visibilityPhase = .dismissingExecute
+            delay = 0.085
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.launcherToken == token else { return }
+            panel.orderOut(nil)
+            self.launcherViewModel.visibilityPhase = .hidden
+            IconCache.shared.clear()
+        }
+    }
+
+    public func updateLauncherLayoutIfVisible() {
+        guard let panel = launcherPanel, panel.isVisible else { return }
+        positionLauncherCanvas(panel: panel)
+    }
+
+    private func positionLauncherCanvas(panel: FloatingPanel) {
+        let zoom = AppSettings.shared.launcherZoomLevel
+        let screen = activeScreen()
+        let visibleFrame = screen.visibleFrame
+
+        let cardWidth = LauncherViewModel.scaledWidth(zoom: zoom)
+        let searchHeight = LauncherViewModel.scaledSearchBarHeight(zoom: zoom)
+        let rowHeight = LauncherViewModel.scaledRowHeight(zoom: zoom)
+        let desiredListHeight = CGFloat(LauncherViewModel.maxVisibleRows) * rowHeight + 16
+
+        let pad = Self.shadowPadding
+        let topMargin = max(visibleFrame.height * 0.18, 48)
+        let maxAvailableCardHeight = max(searchHeight + rowHeight * 3, visibleFrame.height - topMargin - pad * 2 - 24)
+        let clampedListHeight = min(desiredListHeight, max(rowHeight * 2, maxAvailableCardHeight - searchHeight - 1))
+        launcherViewModel.maxListHeight = clampedListHeight
+
+        let maxCardHeight = searchHeight + 1 + clampedListHeight
+        let canvasWidth = cardWidth + pad * 2
+        let canvasHeight = maxCardHeight + pad * 2
+
+        let cardTopY = visibleFrame.maxY - topMargin
+        let canvasOriginX = round(visibleFrame.midX - canvasWidth / 2)
+        let canvasOriginY = round(cardTopY + pad - canvasHeight)
+
+        panel.setFrame(NSRect(x: canvasOriginX, y: canvasOriginY, width: canvasWidth, height: canvasHeight), display: true)
     }
 
     private func ensureLauncherPanel() -> FloatingPanel {
         if let existing = launcherPanel {
             return existing
         }
-        let panel = FloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: launcherWidth, height: LauncherViewModel.searchBarHeight)
-        )
+        let panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 600))
         let hostingView = NSHostingView(rootView: LauncherView(viewModel: launcherViewModel))
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = hostingView
         panel.onResignKey = { [weak self] in
-            self?.hideLauncher()
+            self?.hideLauncher(reason: .cancel)
         }
         launcherPanel = panel
         return panel
     }
 
-    private func resizeLauncherPanel(toHeight targetHeight: CGFloat) {
-        guard let panel = launcherPanel, panel.isVisible else { return }
-        let currentFrame = panel.frame
-        guard abs(currentFrame.height - targetHeight) > 0.5 else { return }
-        let newY = launcherTopY - targetHeight
-        let newFrame = NSRect(x: currentFrame.origin.x, y: newY, width: launcherWidth, height: targetHeight)
-        panel.setFrame(newFrame, display: true)
-    }
-
     // MARK: - Clipboard Panel
 
     public func toggleClipboard() {
-        if let panel = clipboardPanel, panel.isVisible {
-            hideClipboard()
+        if let panel = clipboardPanel, panel.isVisible, clipboardViewModel.visibilityPhase == .visible {
+            hideClipboard(reason: .cancel)
         } else {
             showClipboard()
         }
     }
 
     public func showClipboard() {
-        hideLauncher()
+        hideLauncher(reason: .cancel, immediate: true)
+
+        clipboardToken += 1
+        let token = clipboardToken
 
         let panel = ensureClipboardPanel()
+        clipboardViewModel.visibilityPhase = .hidden
         clipboardViewModel.prepareForDisplay()
 
+        let pad = Self.shadowPadding
+        let canvasSize = NSSize(
+            width: clipboardCardSize.width + pad * 2,
+            height: clipboardCardSize.height + pad * 2
+        )
         let screen = activeScreen()
         let visibleFrame = screen.visibleFrame
-        let x = visibleFrame.midX - clipboardSize.width / 2
-        let y = visibleFrame.midY - clipboardSize.height / 2 + 30
+        let x = round(visibleFrame.midX - canvasSize.width / 2)
+        let y = round(visibleFrame.midY - canvasSize.height / 2 + 24)
 
-        panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: clipboardSize), display: true)
+        panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: canvasSize), display: true)
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.clipboardToken == token else { return }
+            self.clipboardViewModel.visibilityPhase = .visible
+        }
     }
 
-    public func hideClipboard() {
+    public func hideClipboard(reason: PanelDismissReason = .cancel, immediate: Bool = false) {
         guard let panel = clipboardPanel, panel.isVisible else { return }
-        panel.orderOut(nil)
-        ClipboardImageCache.shared.clear()
+        if !immediate && (clipboardViewModel.visibilityPhase == .dismissingCancel || clipboardViewModel.visibilityPhase == .dismissingExecute) {
+            return
+        }
+
+        clipboardToken += 1
+        let token = clipboardToken
+
+        if immediate {
+            clipboardViewModel.visibilityPhase = .hidden
+            panel.orderOut(nil)
+            ClipboardImageCache.shared.clear()
+            return
+        }
+
+        let delay: TimeInterval
+        switch reason {
+        case .cancel:
+            clipboardViewModel.visibilityPhase = .dismissingCancel
+            delay = 0.12
+        case .execute:
+            clipboardViewModel.visibilityPhase = .dismissingExecute
+            delay = 0.085
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.clipboardToken == token else { return }
+            panel.orderOut(nil)
+            self.clipboardViewModel.visibilityPhase = .hidden
+            ClipboardImageCache.shared.clear()
+        }
     }
 
     public func reloadClipboardIfVisible() {
@@ -131,13 +223,21 @@ public final class PanelCoordinator {
         if let existing = clipboardPanel {
             return existing
         }
-        let panel = FloatingPanel(contentRect: NSRect(origin: .zero, size: clipboardSize))
+        let pad = Self.shadowPadding
+        let panel = FloatingPanel(
+            contentRect: NSRect(
+                x: 0,
+                y: 0,
+                width: clipboardCardSize.width + pad * 2,
+                height: clipboardCardSize.height + pad * 2
+            )
+        )
         let hostingView = NSHostingView(rootView: ClipboardView(viewModel: clipboardViewModel))
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = hostingView
         panel.onResignKey = { [weak self] in
-            self?.hideClipboard()
+            self?.hideClipboard(reason: .cancel)
         }
         clipboardPanel = panel
         return panel
@@ -146,8 +246,8 @@ public final class PanelCoordinator {
     // MARK: - Settings Window
 
     public func showSettings() {
-        hideLauncher()
-        hideClipboard()
+        hideLauncher(reason: .cancel, immediate: true)
+        hideClipboard(reason: .cancel, immediate: true)
 
         if let window = settingsWindow {
             NSApp.activate(ignoringOtherApps: true)
@@ -156,7 +256,7 @@ public final class PanelCoordinator {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 580, height: 430),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 470),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

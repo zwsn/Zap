@@ -1,12 +1,40 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
-/// Native NSTextField wrapper that handles macOS IME composition properly
-/// while delivering instant arrow/enter/escape/delete key commands.
+private final class ZapSearchTextField: NSTextField {
+    var onCommandReturn: (() -> Void)?
+    var onCommandDelete: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Only intercept when this field (or its field editor) is active
+        let isFocused = (window?.firstResponder === self) || (window?.firstResponder === currentEditor())
+        guard isFocused else {
+            return super.performKeyEquivalent(with: event)
+        }
+
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if flags == .command {
+            let code = Int(event.keyCode)
+            if code == kVK_Return || code == kVK_ANSI_KeypadEnter {
+                onCommandReturn?()
+                return true
+            }
+            if code == kVK_Delete, let onCommandDelete {
+                onCommandDelete()
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// Native NSTextField wrapper that respects macOS IME composition
+/// while delivering instant arrow / return / Cmd+Return / escape / Cmd+Delete commands.
 public struct InstantSearchField: NSViewRepresentable {
     @Binding public var text: String
     public var placeholder: String
-    public var fontSize: CGFloat
+    public var font: NSFont
     public var focusTrigger: Int
     public var onMoveUp: () -> Void
     public var onMoveDown: () -> Void
@@ -16,8 +44,8 @@ public struct InstantSearchField: NSViewRepresentable {
 
     public init(
         text: Binding<String>,
-        placeholder: String,
-        fontSize: CGFloat = 20,
+        placeholder: String = "",
+        font: NSFont = NSFont.systemFont(ofSize: 20, weight: .regular),
         focusTrigger: Int,
         onMoveUp: @escaping () -> Void,
         onMoveDown: @escaping () -> Void,
@@ -27,7 +55,7 @@ public struct InstantSearchField: NSViewRepresentable {
     ) {
         self._text = text
         self.placeholder = placeholder
-        self.fontSize = fontSize
+        self.font = font
         self.focusTrigger = focusTrigger
         self.onMoveUp = onMoveUp
         self.onMoveDown = onMoveDown
@@ -41,31 +69,66 @@ public struct InstantSearchField: NSViewRepresentable {
     }
 
     public func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+        let field = ZapSearchTextField()
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+        field.font = font
         field.textColor = .labelColor
-        field.placeholderString = placeholder
+        field.placeholderString = placeholder.isEmpty ? nil : placeholder
         field.lineBreakMode = .byTruncatingTail
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
         field.delegate = context.coordinator
+
+        field.onCommandReturn = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onSubmit(true)
+        }
+        field.onCommandDelete = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onDeleteSelected?()
+        }
+
         context.coordinator.textField = field
         return field
     }
 
     public func updateNSView(_ nsView: NSTextField, context: Context) {
         context.coordinator.parent = self
+
+        if let zapField = nsView as? ZapSearchTextField {
+            zapField.onCommandReturn = { [weak coordinator = context.coordinator] in
+                coordinator?.parent.onSubmit(true)
+            }
+            if onDeleteSelected != nil {
+                zapField.onCommandDelete = { [weak coordinator = context.coordinator] in
+                    coordinator?.parent.onDeleteSelected?()
+                }
+            } else {
+                zapField.onCommandDelete = nil
+            }
+        }
+
+        if nsView.font != font {
+            nsView.font = font
+            if let editor = nsView.currentEditor() as? NSTextView {
+                editor.font = font
+            }
+        }
+
+        let targetPlaceholder = placeholder.isEmpty ? nil : placeholder
+        if nsView.placeholderString != targetPlaceholder {
+            nsView.placeholderString = targetPlaceholder
+        }
+
         if nsView.stringValue != text {
             nsView.stringValue = text
             if let editor = nsView.currentEditor() {
                 editor.selectedRange = NSRange(location: (text as NSString).length, length: 0)
             }
         }
+
         if context.coordinator.lastFocusTrigger != focusTrigger {
             context.coordinator.lastFocusTrigger = focusTrigger
             DispatchQueue.main.async {
@@ -111,13 +174,6 @@ public struct InstantSearchField: NSViewRepresentable {
             case #selector(NSResponder.cancelOperation(_:)):
                 parent.onCancel()
                 return true
-            case #selector(NSResponder.deleteBackward(_:)):
-                let flags = NSApp.currentEvent?.modifierFlags ?? []
-                if flags.contains(.command), let onDelete = parent.onDeleteSelected {
-                    onDelete()
-                    return true
-                }
-                return false
             default:
                 return false
             }

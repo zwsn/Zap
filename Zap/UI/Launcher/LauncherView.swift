@@ -2,113 +2,103 @@ import SwiftUI
 
 public struct LauncherView: View {
     @Bindable public var viewModel: LauncherViewModel
+    @Bindable private var settings = AppSettings.shared
+    @Namespace private var selectionNamespace
 
     public var body: some View {
-        ZStack {
-            VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow, cornerRadius: 14)
+        let zoom = settings.launcherZoomLevel
+        let cardWidth = LauncherViewModel.scaledWidth(zoom: zoom)
+        let searchHeight = LauncherViewModel.scaledSearchBarHeight(zoom: zoom)
+        let rowHeight = LauncherViewModel.scaledRowHeight(zoom: zoom)
+        let cornerRadius = round(14 * min(max(zoom, 0.85), 1.25))
+        let hasResults = !viewModel.results.isEmpty
+        let rawListHeight = hasResults ? CGFloat(viewModel.results.count) * rowHeight + 12 : 0
+        let listHeight = min(rawListHeight, viewModel.maxListHeight)
 
-            VStack(spacing: 0) {
-                searchHeader
+        VStack(spacing: 0) {
+            ZStack {
+                VisualEffectBackground(
+                    material: .hudWindow,
+                    blendingMode: .behindWindow,
+                    cornerRadius: cornerRadius
+                )
 
-                if !viewModel.results.isEmpty {
-                    Divider()
-                        .opacity(0.35)
+                VStack(spacing: 0) {
+                    // Ultra-minimalist search bar (no icon, no placeholder, no clear button)
+                    HStack(spacing: 0) {
+                        InstantSearchField(
+                            text: $viewModel.query,
+                            placeholder: "",
+                            font: settings.launcherNSFont(size: LauncherViewModel.baseSearchFontSize * zoom),
+                            focusTrigger: viewModel.focusTrigger,
+                            onMoveUp: { viewModel.moveSelectionUp() },
+                            onMoveDown: { viewModel.moveSelectionDown() },
+                            onSubmit: { isCmd in viewModel.executeSelected(isCommandPressed: isCmd) },
+                            onCancel: { viewModel.onDismiss?(.cancel) }
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, round(22 * zoom))
+                    .frame(height: searchHeight)
 
-                    ScrollViewReader { proxy in
-                        ScrollView(.vertical, showsIndicators: false) {
-                            LazyVStack(spacing: 2) {
-                                ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
-                                    ResultRowView(result: item, isSelected: index == viewModel.selectedIndex)
-                                        .id(item.id)
-                                        .onTapGesture {
-                                            viewModel.selectedIndex = index
-                                            viewModel.execute(result: item)
+                    // Smoothly expanding & collapsing result drawer
+                    VStack(spacing: 0) {
+                        if hasResults {
+                            Divider()
+                                .opacity(0.32)
+
+                            ScrollViewReader { proxy in
+                                ScrollView(.vertical, showsIndicators: false) {
+                                    LazyVStack(spacing: 2) {
+                                        ForEach(Array(viewModel.results.enumerated()), id: \.element.id) { index, item in
+                                            ResultRowView(
+                                                result: item,
+                                                isSelected: index == viewModel.selectedIndex,
+                                                zoom: zoom,
+                                                selectionNamespace: selectionNamespace
+                                            )
+                                            .id(item.id)
+                                            .onTapGesture {
+                                                viewModel.selectedIndex = index
+                                                viewModel.execute(result: item)
+                                            }
                                         }
+                                    }
+                                    .padding(.horizontal, round(8 * zoom))
+                                    .padding(.vertical, 6)
+                                    .animation(
+                                        .spring(response: 0.13, dampingFraction: 0.92),
+                                        value: viewModel.selectedIndex
+                                    )
+                                }
+                                .onChange(of: viewModel.selectedIndex) { _, newIndex in
+                                    if viewModel.results.indices.contains(newIndex) {
+                                        withAnimation(.easeOut(duration: 0.1)) {
+                                            proxy.scrollTo(viewModel.results[newIndex].id, anchor: .center)
+                                        }
+                                    }
                                 }
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                        }
-                        .onChange(of: viewModel.selectedIndex) { _, newIndex in
-                            if viewModel.results.indices.contains(newIndex) {
-                                withAnimation(.easeOut(duration: 0.08)) {
-                                    proxy.scrollTo(viewModel.results[newIndex].id, anchor: .center)
-                                }
-                            }
+                            .transition(.opacity)
                         }
                     }
-
-                    footerBar
+                    .frame(height: listHeight)
+                    .clipped()
                 }
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
-        )
-    }
-
-    private var searchHeader: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(Color.secondary)
-
-            InstantSearchField(
-                text: $viewModel.query,
-                placeholder: "搜索应用、网页前缀 (gg …)、算式或 USD/USDT 汇率…",
-                fontSize: 19,
-                focusTrigger: viewModel.focusTrigger,
-                onMoveUp: { viewModel.moveSelectionUp() },
-                onMoveDown: { viewModel.moveSelectionDown() },
-                onSubmit: { isCmd in viewModel.executeSelected(isCommandPressed: isCmd) },
-                onCancel: { viewModel.onDismiss?() }
+            .frame(width: cardWidth, height: searchHeight + (hasResults ? 1 + listHeight : 0))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
             )
+            .shadow(color: Color.black.opacity(0.34), radius: 22, x: 0, y: 10)
+            .animation(.spring(response: 0.20, dampingFraction: 0.88), value: listHeight)
+            .panelMotion(phase: viewModel.visibilityPhase, anchor: UnitPoint(x: 0.5, y: 0.15))
 
-            if !viewModel.query.isEmpty {
-                Button {
-                    viewModel.query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Color.secondary.opacity(0.75))
-                }
-                .buttonStyle(.plain)
-            }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
-        .frame(height: LauncherViewModel.searchBarHeight)
-    }
-
-    private var footerBar: some View {
-        HStack(spacing: 12) {
-            Text(footerHint)
-                .font(.system(size: 11))
-                .foregroundStyle(Color.secondary)
-            Spacer()
-            Text("↑↓ 选择 · ↩ 执行 · Esc 关闭")
-                .font(.system(size: 11))
-                .foregroundStyle(Color.secondary.opacity(0.85))
-        }
-        .padding(.horizontal, 14)
-        .frame(height: LauncherViewModel.footerHeight)
-        .background(Color.primary.opacity(0.03))
-    }
-
-    private var footerHint: String {
-        guard viewModel.results.indices.contains(viewModel.selectedIndex) else { return "Zap" }
-        switch viewModel.results[viewModel.selectedIndex].kind {
-        case .app:
-            return "↩ 启动应用 · ⌘↩ 在访达中显示"
-        case .webSearch:
-            return "↩ 打开浏览器搜索"
-        case .calculator:
-            return "↩ 复制算式及结果 · ⌘↩ 仅复制结果"
-        case .currency:
-            return "↩ 复制数值到剪切板"
-        case .currencyStatus:
-            return "USD / USDT 实时汇率 (目标: CNY)"
-        }
+        .padding(PanelCoordinator.shadowPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }

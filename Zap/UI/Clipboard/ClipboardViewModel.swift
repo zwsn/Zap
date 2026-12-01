@@ -20,8 +20,9 @@ public final class ClipboardViewModel {
     public var items: [ClipboardItem] = []
     public var selectedIndex: Int = 0
     public var focusTrigger: Int = 0
+    public var visibilityPhase: PanelVisibilityPhase = .hidden
 
-    public var onDismiss: (() -> Void)?
+    public var onDismiss: ((PanelDismissReason) -> Void)?
 
     private var fetchTask: Task<Void, Never>?
 
@@ -65,12 +66,12 @@ public final class ClipboardViewModel {
     public func copySelected() {
         guard let item = selectedItem else { return }
         ClipboardMonitor.shared.copyBackToPasteboard(item)
-        onDismiss?()
+        onDismiss?(.execute)
     }
 
     public func copy(item: ClipboardItem) {
         ClipboardMonitor.shared.copyBackToPasteboard(item)
-        onDismiss?()
+        onDismiss?(.execute)
     }
 
     public func deleteSelected() {

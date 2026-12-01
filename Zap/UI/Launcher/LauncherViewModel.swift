@@ -14,36 +14,47 @@ public final class LauncherViewModel {
     public var results: [SearchResult] = []
     public var selectedIndex: Int = 0
     public var focusTrigger: Int = 0
-    public var toastMessage: String?
+    public var visibilityPhase: PanelVisibilityPhase = .hidden
+    public var maxListHeight: CGFloat = 520
 
-    public var onHeightChange: ((CGFloat) -> Void)?
-    public var onDismiss: (() -> Void)?
+    public var onDismiss: ((PanelDismissReason) -> Void)?
 
     private var cachedApps: [AppItem] = []
     private var cachedLaunchCounts: [String: Int] = [:]
     private var currencyFetchTask: Task<Void, Never>?
-    private var toastTask: Task<Void, Never>?
 
-    public static let searchBarHeight: CGFloat = 58
-    public static let rowHeight: CGFloat = 52
-    public static let maxVisibleRows: Int = 8
-    public static let footerHeight: CGFloat = 28
+    // Base geometry at zoomLevel == 1.0 (compact width, bold Alfred-style height & typography)
+    public static let baseWidth: CGFloat = 560
+    public static let baseSearchBarHeight: CGFloat = 96
+    public static let baseRowHeight: CGFloat = 64
+    public static let baseSearchFontSize: CGFloat = 36
+    public static let baseTitleFontSize: CGFloat = 20
+    public static let baseHighlightTitleFontSize: CGFloat = 22
+    public static let baseSubtitleFontSize: CGFloat = 12.5
+    public static let baseIconSize: CGFloat = 42
+    public static let maxVisibleRows: Int = 7
 
-    public var preferredHeight: CGFloat {
-        if results.isEmpty {
-            return Self.searchBarHeight
-        }
-        let rows = min(results.count, Self.maxVisibleRows)
-        return Self.searchBarHeight + 1 + CGFloat(rows) * Self.rowHeight + Self.footerHeight + 8
+    public static func scaledWidth(zoom: Double) -> CGFloat {
+        round(baseWidth * zoom)
+    }
+
+    public static func scaledSearchBarHeight(zoom: Double) -> CGFloat {
+        round(baseSearchBarHeight * zoom)
+    }
+
+    public static func scaledRowHeight(zoom: Double) -> CGFloat {
+        round(baseRowHeight * zoom)
+    }
+
+    public static func scaledIconSize(zoom: Double) -> CGFloat {
+        round(baseIconSize * zoom)
     }
 
     public func prepareForDisplay() {
         query = ""
         results = []
         selectedIndex = 0
-        toastMessage = nil
         focusTrigger += 1
-        notifyHeight()
 
         Task {
             let snap = await AppIndexer.shared.snapshot()
@@ -86,7 +97,7 @@ public final class LauncherViewModel {
         case .app(let app):
             if isCommandPressed {
                 NSWorkspace.shared.activateFileViewerSelecting([app.url])
-                onDismiss?()
+                onDismiss?(.execute)
                 return
             }
             let config = NSWorkspace.OpenConfiguration()
@@ -97,28 +108,27 @@ public final class LauncherViewModel {
                 let snap = await AppIndexer.shared.snapshot()
                 self.cachedLaunchCounts = snap.launchCounts
             }
-            onDismiss?()
+            onDismiss?(.execute)
 
         case .webSearch(let rule, let searchQuery):
             let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
-                // Auto-complete prefix + space so user can type search term immediately
                 query = "\(rule.keyword) "
                 return
             }
             if let url = rule.buildURL(for: trimmed) {
                 NSWorkspace.shared.open(url)
             }
-            onDismiss?()
+            onDismiss?(.execute)
 
         case .calculator(_, let formattedResult, let copyText):
             let textToCopy = isCommandPressed ? formattedResult : copyText
             ClipboardMonitor.shared.copyPlainText(textToCopy, recordInHistory: true)
-            onDismiss?()
+            onDismiss?(.execute)
 
         case .currency(_, _, _, let copyText, _):
             ClipboardMonitor.shared.copyPlainText(copyText, recordInHistory: true)
-            onDismiss?()
+            onDismiss?(.execute)
 
         case .currencyStatus(let code, _, let isError):
             if isError, let currency = CurrencyCode(rawValue: code) {
@@ -144,7 +154,6 @@ public final class LauncherViewModel {
                     isLoading: stale || cached == nil
                 )
                 self.selectedIndex = 0
-                self.notifyHeight()
 
                 if stale || cached == nil {
                     self.triggerCurrencyFetch(for: currencyQuery.currency, force: false)
@@ -161,7 +170,6 @@ public final class LauncherViewModel {
         )
         results = computed
         selectedIndex = 0
-        notifyHeight()
     }
 
     private func triggerCurrencyFetch(for currency: CurrencyCode, force: Bool) {
@@ -179,11 +187,6 @@ public final class LauncherViewModel {
             if self.selectedIndex >= self.results.count {
                 self.selectedIndex = 0
             }
-            self.notifyHeight()
         }
-    }
-
-    private func notifyHeight() {
-        onHeightChange?(preferredHeight)
     }
 }
