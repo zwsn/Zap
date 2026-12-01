@@ -40,6 +40,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 PanelCoordinator.shared.reloadClipboardIfVisible()
             }
         }
+        settings.onAppearanceChanged = {
+            PanelCoordinator.shared.updateLauncherLayoutIfVisible()
+        }
     }
 
     private func registerHotkeys() {

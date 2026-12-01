@@ -1,6 +1,54 @@
+import AppKit
 import Foundation
 import Observation
 import ServiceManagement
+import SwiftUI
+
+public nonisolated enum LauncherFontWeight: String, CaseIterable, Codable, Identifiable, Sendable {
+    case ultraLight
+    case light
+    case regular
+    case medium
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .ultraLight: return "极细"
+        case .light: return "细体"
+        case .regular: return "常规"
+        case .medium: return "中等"
+        }
+    }
+
+    public var nsWeight: NSFont.Weight {
+        switch self {
+        case .ultraLight: return .ultraLight
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        }
+    }
+
+    public var swiftUIWeight: Font.Weight {
+        switch self {
+        case .ultraLight: return .ultraLight
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        }
+    }
+
+    /// AppKit NSFontManager weight scale (0..15, where 5 is regular, 3 is light, 2 is ultraLight, 6 is medium).
+    public var fontManagerWeight: Int {
+        switch self {
+        case .ultraLight: return 2
+        case .light: return 3
+        case .regular: return 5
+        case .medium: return 6
+        }
+    }
+}
 
 @Observable
 public final class AppSettings {
@@ -11,6 +59,9 @@ public final class AppSettings {
         static let clipboardHotkey = "zap.settings.clipboardHotkey"
         static let clipboardRetention = "zap.settings.clipboardRetention"
         static let webSearchRules = "zap.settings.webSearchRules"
+        static let launcherZoomLevel = "zap.settings.launcherZoomLevel"
+        static let launcherFontFamily = "zap.settings.launcherFontFamily"
+        static let launcherFontWeight = "zap.settings.launcherFontWeight"
     }
 
     public var launcherHotkey: HotkeyDescriptor {
@@ -40,6 +91,33 @@ public final class AppSettings {
         }
     }
 
+    public var launcherZoomLevel: Double {
+        didSet {
+            let clamped = min(max(launcherZoomLevel, 0.70), 1.50)
+            if clamped != launcherZoomLevel {
+                launcherZoomLevel = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.launcherZoomLevel)
+            onAppearanceChanged?()
+        }
+    }
+
+    /// Empty string means system default font (SF Pro).
+    public var launcherFontFamily: String {
+        didSet {
+            defaults.set(launcherFontFamily, forKey: Keys.launcherFontFamily)
+            onAppearanceChanged?()
+        }
+    }
+
+    public var launcherFontWeight: LauncherFontWeight {
+        didSet {
+            save(launcherFontWeight, forKey: Keys.launcherFontWeight)
+            onAppearanceChanged?()
+        }
+    }
+
     public var launchAtLogin: Bool {
         didSet {
             guard launchAtLogin != oldValue else { return }
@@ -49,19 +127,56 @@ public final class AppSettings {
 
     public var onHotkeysChanged: (() -> Void)?
     public var onRetentionChanged: ((ClipboardRetention) -> Void)?
+    public var onAppearanceChanged: (() -> Void)?
 
     private let defaults = UserDefaults.standard
 
     private init() {
-        self.launcherHotkey = Self.load(HotkeyDescriptor.self, forKey: Keys.launcherHotkey, from: UserDefaults.standard)
+        let d = UserDefaults.standard
+        self.launcherHotkey = Self.load(HotkeyDescriptor.self, forKey: Keys.launcherHotkey, from: d)
             ?? .defaultLauncher
-        self.clipboardHotkey = Self.load(HotkeyDescriptor.self, forKey: Keys.clipboardHotkey, from: UserDefaults.standard)
+        self.clipboardHotkey = Self.load(HotkeyDescriptor.self, forKey: Keys.clipboardHotkey, from: d)
             ?? .defaultClipboard
-        self.clipboardRetention = Self.load(ClipboardRetention.self, forKey: Keys.clipboardRetention, from: UserDefaults.standard)
+        self.clipboardRetention = Self.load(ClipboardRetention.self, forKey: Keys.clipboardRetention, from: d)
             ?? .oneMonth
-        self.webSearchRules = Self.load([WebSearchRule].self, forKey: Keys.webSearchRules, from: UserDefaults.standard)
+        self.webSearchRules = Self.load([WebSearchRule].self, forKey: Keys.webSearchRules, from: d)
             ?? WebSearchRule.defaults
+
+        let storedZoom = d.object(forKey: Keys.launcherZoomLevel) as? Double ?? 1.0
+        self.launcherZoomLevel = min(max(storedZoom, 0.70), 1.50)
+        self.launcherFontFamily = d.string(forKey: Keys.launcherFontFamily) ?? ""
+        self.launcherFontWeight = Self.load(LauncherFontWeight.self, forKey: Keys.launcherFontWeight, from: d)
+            ?? .light
         self.launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    public func launcherNSFont(size: CGFloat, weightOverride: LauncherFontWeight? = nil) -> NSFont {
+        let effectiveWeight = weightOverride ?? launcherFontWeight
+        let family = launcherFontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
+        if family.isEmpty {
+            return NSFont.systemFont(ofSize: size, weight: effectiveWeight.nsWeight)
+        }
+        if let matched = NSFontManager.shared.font(
+            withFamily: family,
+            traits: [],
+            weight: effectiveWeight.fontManagerWeight,
+            size: size
+        ) {
+            return matched
+        }
+        if let named = NSFont(name: family, size: size) {
+            return named
+        }
+        return NSFont.systemFont(ofSize: size, weight: effectiveWeight.nsWeight)
+    }
+
+    public func launcherSwiftUIFont(size: CGFloat, weightOverride: LauncherFontWeight? = nil) -> Font {
+        let effectiveWeight = weightOverride ?? launcherFontWeight
+        let family = launcherFontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
+        if family.isEmpty {
+            return .system(size: size, weight: effectiveWeight.swiftUIWeight)
+        }
+        return Font(launcherNSFont(size: size, weightOverride: effectiveWeight))
     }
 
     public func resetWebSearchDefaults() {
@@ -73,6 +188,12 @@ public final class AppSettings {
         clipboardHotkey = .defaultClipboard
     }
 
+    public func resetAppearance() {
+        launcherZoomLevel = 1.0
+        launcherFontFamily = ""
+        launcherFontWeight = .light
+    }
+
     private func updateLoginItem(enabled: Bool) {
         do {
             if enabled {
@@ -81,7 +202,6 @@ public final class AppSettings {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
-            // Silently ignore if running from Xcode DerivedData without installed bundle
             let actual = SMAppService.mainApp.status == .enabled
             if launchAtLogin != actual {
                 launchAtLogin = actual

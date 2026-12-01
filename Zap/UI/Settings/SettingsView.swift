@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 public struct SettingsView: View {
@@ -12,6 +13,11 @@ public struct SettingsView: View {
                     Label("通用与快捷键", systemImage: "gearshape")
                 }
 
+            AppearanceSettingsTab(settings: settings)
+                .tabItem {
+                    Label("外观", systemImage: "textformat.size")
+                }
+
             ClipboardSettingsTab(settings: settings)
                 .tabItem {
                     Label("剪切板", systemImage: "doc.on.clipboard")
@@ -22,7 +28,7 @@ public struct SettingsView: View {
                     Label("网页搜索", systemImage: "globe")
                 }
         }
-        .frame(width: 580, height: 430)
+        .frame(width: 600, height: 470)
     }
 }
 
@@ -76,9 +82,10 @@ private struct GeneralSettingsTab: View {
 
             Section("功能快捷语法说明") {
                 VStack(alignment: .leading, spacing: 4) {
+                    Text("• App 启动：输入首字母或拼音，↩ 启动，⌘↩ 在访达中显示")
                     Text("• 网页搜索：输入前缀 + 空格 + 搜索词，例如 gg swift")
-                    Text("• 计算器：直接输入算式，例如 (12.5 + 30) * 2，回车复制算式与结果")
-                    Text("• 汇率换算：输入 usd 100 或 usdt 100，自动显示最新人民币汇率及 ×/÷ 换算")
+                    Text("• 计算器：直接输入算式，例如 (12.5 + 30) * 2，↩ 复制算式与结果")
+                    Text("• 汇率换算：输入 usd 100 或 usdt 100，显示实时人民币汇率及 ×/÷ 换算")
                 }
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
@@ -88,6 +95,106 @@ private struct GeneralSettingsTab: View {
         .task {
             let snap = await AppIndexer.shared.snapshot()
             appCount = snap.apps.count
+        }
+    }
+}
+
+private struct AppearanceSettingsTab: View {
+    @Bindable var settings: AppSettings
+    @State private var availableFamilies: [String] = []
+
+    var body: some View {
+        Form {
+            Section("主启动器缩放 (Zoom Level)") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("缩放比例")
+                        Spacer()
+                        Text(String(format: "%.2f×", settings.launcherZoomLevel))
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Slider(value: $settings.launcherZoomLevel, in: 0.70...1.50, step: 0.05)
+
+                    Text("仅作用于主启动器面板，按矢量比例同步缩放输入框、候选列表与图标尺寸。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("面板字体") {
+                Picker("字体家族", selection: $settings.launcherFontFamily) {
+                    Text("系统默认 (SF Pro)").tag("")
+                    Divider()
+                    ForEach(availableFamilies, id: \.self) { family in
+                        Text(family).tag(family)
+                    }
+                }
+
+                Picker("字体粗细", selection: $settings.launcherFontWeight) {
+                    ForEach(LauncherFontWeight.allCases) { weight in
+                        Text(weight.title).tag(weight)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                HStack {
+                    Spacer()
+                    Button("恢复默认外观") {
+                        settings.resetAppearance()
+                    }
+                }
+            }
+
+            Section("实时效果预览") {
+                let previewZoom = min(settings.launcherZoomLevel, 1.15)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("zap")
+                        .font(settings.launcherSwiftUIFont(size: 28 * previewZoom))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+
+                    Divider()
+                        .opacity(0.35)
+
+                    HStack(spacing: 10) {
+                        Image(systemName: "bolt.circle.fill")
+                            .font(.system(size: 26 * previewZoom))
+                            .foregroundStyle(Color.white)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("活动监视器 / Activity Monitor")
+                                .font(settings.launcherSwiftUIFont(size: 16 * previewZoom))
+                                .foregroundStyle(Color.white)
+                                .lineLimit(1)
+                            Text("/System/Applications/Utilities/Activity Monitor.app")
+                                .font(settings.launcherSwiftUIFont(size: 10.5 * previewZoom, weightOverride: .regular))
+                                .foregroundStyle(Color.white.opacity(0.8))
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Text("↩")
+                            .foregroundStyle(Color.white.opacity(0.85))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.accentColor)
+                    )
+                    .padding(6)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            if availableFamilies.isEmpty {
+                availableFamilies = NSFontManager.shared.availableFontFamilies.sorted()
+            }
         }
     }
 }

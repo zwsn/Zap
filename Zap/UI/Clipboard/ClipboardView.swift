@@ -36,6 +36,9 @@ public struct ClipboardView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
         )
+        .shadow(color: Color.black.opacity(0.34), radius: 22, x: 0, y: 10)
+        .panelMotion(phase: viewModel.visibilityPhase, anchor: .center)
+        .padding(PanelCoordinator.shadowPadding)
     }
 
     private var topBar: some View {
@@ -47,14 +50,15 @@ public struct ClipboardView: View {
             InstantSearchField(
                 text: $viewModel.searchQuery,
                 placeholder: "搜索剪切板历史记录…",
-                fontSize: 15,
+                font: NSFont.systemFont(ofSize: 15, weight: .regular),
                 focusTrigger: viewModel.focusTrigger,
                 onMoveUp: { viewModel.moveSelectionUp() },
                 onMoveDown: { viewModel.moveSelectionDown() },
                 onSubmit: { _ in viewModel.copySelected() },
-                onCancel: { viewModel.onDismiss?() },
+                onCancel: { viewModel.onDismiss?(.cancel) },
                 onDeleteSelected: { viewModel.deleteSelected() }
             )
+            .fixedSize(horizontal: false, vertical: true)
 
             Picker("", selection: $viewModel.filter) {
                 ForEach(ClipboardFilter.allCases) { f in
