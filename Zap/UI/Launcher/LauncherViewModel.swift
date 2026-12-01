@@ -110,6 +110,14 @@ public final class LauncherViewModel {
             }
             onDismiss?(.execute)
 
+        case .openURL(let url):
+            if isCommandPressed {
+                ClipboardMonitor.shared.copyPlainText(url.absoluteString, recordInHistory: true)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
+            onDismiss?(.execute)
+
         case .webSearch(let rule, let searchQuery):
             let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {

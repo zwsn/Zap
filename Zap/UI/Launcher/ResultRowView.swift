@@ -86,6 +86,9 @@ public struct ResultRowView: View {
                 .interpolation(.high)
                 .frame(width: size, height: size)
 
+        case .openURL:
+            symbolBadge(systemName: "safari.fill", color: .blue, size: size)
+
         case .webSearch:
             symbolBadge(systemName: "globe", color: .blue, size: size)
 

@@ -182,7 +182,20 @@ public nonisolated enum LauncherEngine {
             }
         }
 
-        // 2. Calculator
+        // 2. Direct URL detection (with or without http/https scheme)
+        if let detected = URLDetector.detect(trimmed) {
+            results.append(
+                SearchResult(
+                    id: "url-\(detected.url.absoluteString)",
+                    kind: .openURL(url: detected.url),
+                    title: detected.displayTitle,
+                    subtitle: "用默认浏览器打开 · \(detected.url.absoluteString)",
+                    badge: "网址"
+                )
+            )
+        }
+
+        // 3. Calculator
         if let eval = MathEvaluator.evaluate(trimmed) {
             results.append(
                 SearchResult(
