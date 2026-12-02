@@ -11,7 +11,9 @@ public final class PanelCoordinator {
     private var clipboardPanel: FloatingPanel?
     private var settingsWindow: NSWindow?
 
-    public static let shadowPadding: CGFloat = 28
+    /// Transparent canvas margin around floating cards (>= 3.5× shadow radius + offset)
+    /// so Gaussian drop shadows always fade to exact 0 alpha before reaching NSWindow bounds.
+    public static let shadowPadding: CGFloat = 68
     private let clipboardCardSize = NSSize(width: 760, height: 480)
 
     private var launcherToken: Int = 0
@@ -107,8 +109,8 @@ public final class PanelCoordinator {
         let desiredListHeight = CGFloat(LauncherViewModel.maxVisibleRows) * rowHeight + 16
 
         let pad = Self.shadowPadding
-        let topMargin = max(visibleFrame.height * 0.18, 48)
-        let maxAvailableCardHeight = max(searchHeight + rowHeight * 3, visibleFrame.height - topMargin - pad * 2 - 24)
+        let topMargin = max(visibleFrame.height * 0.18, pad + 16)
+        let maxAvailableCardHeight = max(searchHeight + rowHeight * 3, visibleFrame.height - topMargin - pad - 24)
         let clampedListHeight = min(desiredListHeight, max(rowHeight * 2, maxAvailableCardHeight - searchHeight - 1))
         launcherViewModel.maxListHeight = clampedListHeight
 
