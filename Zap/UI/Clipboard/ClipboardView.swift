@@ -36,7 +36,8 @@ public struct ClipboardView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
         )
-        .shadow(color: Color.black.opacity(0.34), radius: 22, x: 0, y: 10)
+        .shadow(color: Color.black.opacity(0.22), radius: 16, x: 0, y: 8)
+        .shadow(color: Color.black.opacity(0.08), radius: 2.5, x: 0, y: 1)
         .panelMotion(phase: viewModel.visibilityPhase, anchor: .center)
         .padding(PanelCoordinator.shadowPadding)
     }

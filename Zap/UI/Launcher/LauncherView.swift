@@ -92,7 +92,8 @@ public struct LauncherView: View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
             )
-            .shadow(color: Color.black.opacity(0.34), radius: 22, x: 0, y: 10)
+            .shadow(color: Color.black.opacity(0.22), radius: 16, x: 0, y: 8)
+            .shadow(color: Color.black.opacity(0.08), radius: 2.5, x: 0, y: 1)
             .animation(.spring(response: 0.20, dampingFraction: 0.88), value: listHeight)
             .panelMotion(phase: viewModel.visibilityPhase, anchor: UnitPoint(x: 0.5, y: 0.15))
 
