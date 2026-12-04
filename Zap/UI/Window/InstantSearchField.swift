@@ -144,8 +144,13 @@ public struct InstantSearchField: NSViewRepresentable {
             DispatchQueue.main.async {
                 guard let window = nsView.window else { return }
                 window.makeFirstResponder(nsView)
-                if let editor = nsView.currentEditor() {
+                if let editor = nsView.currentEditor() as? NSTextView {
                     editor.selectedRange = NSRange(location: (nsView.stringValue as NSString).length, length: 0)
+                    if let asciiID = InputSourceSwitcher.switchToASCII() {
+                        editor.inputContext?.selectedKeyboardInputSource = asciiID
+                    }
+                } else {
+                    InputSourceSwitcher.switchToASCII()
                 }
             }
         }

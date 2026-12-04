@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin:${PATH:-}"
+
+if [[ "${SKIP_AUTO_BUMP:-0}" == "1" ]]; then
+    echo "[pre-commit] SKIP_AUTO_BUMP=1 set; skipping version bump."
+    exit 0
+fi
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+GIT_DIR="$(git rev-parse --git-dir)"
+PROJ_REL="Zap.xcodeproj/project.xcproj"
+
+# Skip during merge / rebase / cherry-pick
+if [[ -f "${GIT_DIR}/MERGE_HEAD" || -f "${GIT_DIR}/REBASE_HEAD" || -f "${GIT_DIR}/CHERRY_PICK_HEAD" || -d "${GIT_DIR}/rebase-merge" || -d "${GIT_DIR}/rebase-apply" ]]; then
+    exit 0
+fi
+
+# Skip if MARKETING_VERSION was already modified manually in the staged diff
+if git diff --cached -- "${PROJ_REL}" | grep -q '^[+].*"MARKETING_VERSION":'; then
+    echo "[pre-commit] MARKETING_VERSION already updated manually; skipping auto-bump."
+    exit 0
+fi
+
+# Guard against silently staging unrelated unstaged edits in project.xcproj
+if ! git diff --quiet -- "${PROJ_REL}"; then
+    echo "[pre-commit] Error: ${PROJ_REL} has unstaged modifications. Please stage or stash them before committing so auto-bump can update it cleanly." >&2
+    exit 1
+fi
+
+"${REPO_ROOT}/scripts/bump_version.sh"
+git add "${PROJ_REL}"

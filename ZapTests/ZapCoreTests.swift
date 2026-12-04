@@ -292,6 +292,14 @@ final class ZapCoreTests: XCTestCase {
         XCTAssertFalse(oversizedSaved)
     }
 
+    // MARK: - InputSourceSwitcher
+
+    func testInputSourceSwitcherFindsPreferredASCIILayout() {
+        let asciiID = InputSourceSwitcher.preferredASCIIInputSourceID()
+        XCTAssertNotNil(asciiID)
+        XCTAssertFalse(asciiID?.isEmpty ?? true)
+    }
+
     private func makeOneByOnePNG() -> Data {
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,

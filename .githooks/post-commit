@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin:${PATH:-}"
+
+if [[ "${SKIP_RELEASE_DMG:-0}" == "1" ]]; then
+    echo "[post-commit] SKIP_RELEASE_DMG=1 set; skipping DMG packaging."
+    exit 0
+fi
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+GIT_DIR="$(git rev-parse --git-dir)"
+
+# Skip during rebase / cherry-pick replay
+if [[ -d "${GIT_DIR}/rebase-merge" || -d "${GIT_DIR}/rebase-apply" || -f "${GIT_DIR}/CHERRY_PICK_HEAD" ]]; then
+    exit 0
+fi
+
+echo "[post-commit] Building Release DMG..."
+"${REPO_ROOT}/scripts/build_release_dmg.sh"
