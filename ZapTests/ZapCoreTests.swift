@@ -292,12 +292,38 @@ final class ZapCoreTests: XCTestCase {
         XCTAssertFalse(oversizedSaved)
     }
 
-    // MARK: - InputSourceSwitcher
+    // MARK: - InputSourceSwitcher & FloatingPanel Input Session
 
-    func testInputSourceSwitcherFindsPreferredASCIILayout() {
-        let asciiID = InputSourceSwitcher.preferredASCIIInputSourceID()
-        XCTAssertNotNil(asciiID)
-        XCTAssertFalse(asciiID?.isEmpty ?? true)
+    func testInputSourceSwitcherHandlesEnabledOrIMEOnlyEnvironment() {
+        // When an ASCII keyboard layout is enabled, returns its non-empty ID;
+        // when only a bilingual IME (e.g. Rime/Squirrel) is enabled, safely returns nil instead of failing.
+        if let asciiID = InputSourceSwitcher.preferredASCIIInputSourceID() {
+            XCTAssertFalse(asciiID.isEmpty)
+        }
+    }
+
+    func testFloatingPanelResetInputSessionCreatesFreshFieldEditorAndInputContext() {
+        let panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 80))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 40))
+        panel.contentView?.addSubview(field)
+
+        XCTAssertTrue(panel.makeFirstResponder(field))
+        let firstEditor = panel.fieldEditor(false, for: field) as? NSTextView
+        XCTAssertNotNil(firstEditor)
+        let firstEditorID = firstEditor.map(ObjectIdentifier.init)
+        let firstContextID = firstEditor?.inputContext.map(ObjectIdentifier.init)
+
+        panel.resetInputSession()
+        XCTAssertNil(panel.fieldEditor(false, for: field))
+
+        XCTAssertTrue(panel.makeFirstResponder(field))
+        let secondEditor = panel.fieldEditor(false, for: field) as? NSTextView
+        XCTAssertNotNil(secondEditor)
+        XCTAssertNotEqual(secondEditor.map(ObjectIdentifier.init), firstEditorID)
+        if let firstContextID, let secondContextID = secondEditor?.inputContext.map(ObjectIdentifier.init) {
+            XCTAssertNotEqual(secondContextID, firstContextID)
+        }
+        panel.resetInputSession()
     }
 
     private func makeOneByOnePNG() -> Data {

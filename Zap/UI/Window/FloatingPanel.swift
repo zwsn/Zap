@@ -16,6 +16,11 @@ public nonisolated enum PanelVisibilityPhase: Equatable, Sendable {
 public final class FloatingPanel: NSPanel {
     public var onResignKey: (() -> Void)?
 
+    /// Owned per-display field editor. Releasing it on hide/show destroys its `NSTextInputContext`
+    /// and underlying TSM document so bilingual IMEs (such as Rime/Squirrel) create a fresh session
+    /// with their default ASCII mode on every summon instead of retaining the previous session state.
+    private var activeFieldEditor: NSTextView?
+
     public init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -39,6 +44,42 @@ public final class FloatingPanel: NSPanel {
 
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
+
+    public override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
+        if let existing = activeFieldEditor {
+            return existing
+        }
+        guard createFlag else { return nil }
+
+        let editor = NSTextView()
+        editor.isFieldEditor = true
+        editor.isRichText = false
+        editor.importsGraphics = false
+        editor.usesFontPanel = false
+        editor.usesRuler = false
+        editor.allowsUndo = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        activeFieldEditor = editor
+        return editor
+    }
+
+    /// Ends editing, deactivates the current `NSTextInputContext`, and releases the field editor
+    /// so the next summon starts with a brand-new input session.
+    public func resetInputSession() {
+        if let editor = activeFieldEditor {
+            editor.inputContext?.discardMarkedText()
+            editor.inputContext?.deactivate()
+        }
+        makeFirstResponder(nil)
+        endEditing(for: nil)
+        undoManager?.removeAllActions()
+        activeFieldEditor?.removeFromSuperview()
+        activeFieldEditor?.delegate = nil
+        activeFieldEditor = nil
+    }
 
     public override func resignKey() {
         super.resignKey()

@@ -45,6 +45,7 @@ public final class PanelCoordinator {
         let token = launcherToken
 
         let panel = ensureLauncherPanel()
+        panel.resetInputSession()
         positionLauncherCanvas(panel: panel)
 
         launcherViewModel.visibilityPhase = .hidden
@@ -72,6 +73,7 @@ public final class PanelCoordinator {
         if immediate {
             launcherViewModel.visibilityPhase = .hidden
             panel.orderOut(nil)
+            panel.resetInputSession()
             return
         }
 
@@ -88,6 +90,7 @@ public final class PanelCoordinator {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.launcherToken == token else { return }
             panel.orderOut(nil)
+            panel.resetInputSession()
             self.launcherViewModel.visibilityPhase = .hidden
         }
     }
@@ -157,6 +160,7 @@ public final class PanelCoordinator {
         let token = clipboardToken
 
         let panel = ensureClipboardPanel()
+        panel.resetInputSession()
         clipboardViewModel.visibilityPhase = .hidden
         clipboardViewModel.prepareForDisplay()
 
@@ -193,6 +197,7 @@ public final class PanelCoordinator {
         if immediate {
             clipboardViewModel.visibilityPhase = .hidden
             panel.orderOut(nil)
+            panel.resetInputSession()
             ClipboardImageCache.shared.clearPreviewOnly()
             return
         }
@@ -210,6 +215,7 @@ public final class PanelCoordinator {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.clipboardToken == token else { return }
             panel.orderOut(nil)
+            panel.resetInputSession()
             self.clipboardViewModel.visibilityPhase = .hidden
             ClipboardImageCache.shared.clearPreviewOnly()
         }
