@@ -2,20 +2,25 @@ import Carbon.HIToolbox
 import Foundation
 import OSLog
 
-/// Switches the active macOS keyboard input source to an ASCII/English keyboard layout
-/// whenever a floating panel is summoned, while still allowing the user to manually switch
-/// back to another IME after the panel is open.
+/// Switches the active macOS keyboard input source to an enabled ASCII/English keyboard layout
+/// whenever a floating panel is summoned (for users who have ABC/U.S. enabled alongside IMEs).
+/// For users who only enable a single bilingual IME (e.g. Rime/Squirrel with no enabled ABC layout),
+/// `FloatingPanel.resetInputSession()` destroys and recreates the field editor's `NSTextInputContext`
+/// on each panel display so the IME starts a fresh session in its default ASCII mode.
 public enum InputSourceSwitcher {
     private static let logger = Logger(subsystem: "com.h3r4.zap", category: "InputSource")
 
-    /// Returns the input source ID of the user's preferred ASCII keyboard layout (e.g. `com.apple.keylayout.ABC`).
+    /// Returns the input source ID of the user's preferred **enabled** ASCII keyboard layout (e.g. `com.apple.keylayout.ABC`),
+    /// or `nil` if no pure ASCII keyboard layout is enabled in System Settings.
     public static func preferredASCIIInputSourceID() -> String? {
-        guard let source = preferredASCIILayoutSource() else { return nil }
+        guard let source = preferredEnabledASCIILayoutSource() else { return nil }
         return inputSourceID(of: source)
     }
 
-    /// Switches to an ASCII-capable keyboard layout if the current source is an IME / non-ASCII input mode.
-    /// Returns the active ASCII input source ID on success.
+    /// Switches to an enabled ASCII-capable keyboard layout if one is available and the current source
+    /// is not already a pure ASCII keyboard layout.
+    /// Returns the active ASCII input source ID if a switch succeeded or was already active, or `nil`
+    /// when no enabled ASCII keyboard layout exists on the system.
     @discardableResult
     public static func switchToASCII() -> String? {
         if let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
@@ -24,8 +29,7 @@ public enum InputSourceSwitcher {
             return currentID
         }
 
-        guard let asciiSource = preferredASCIILayoutSource() else {
-            logger.warning("No ASCII-capable keyboard layout found on this system")
+        guard let asciiSource = preferredEnabledASCIILayoutSource() else {
             return nil
         }
 
@@ -38,8 +42,10 @@ public enum InputSourceSwitcher {
         return nil
     }
 
-    private static func preferredASCIILayoutSource() -> TISInputSource? {
-        if let layout = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() {
+    private static func preferredEnabledASCIILayoutSource() -> TISInputSource? {
+        if let layout = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+           isEnabled(layout),
+           isSelectable(layout) {
             return layout
         }
 
@@ -47,6 +53,7 @@ public enum InputSourceSwitcher {
             kTISPropertyInputSourceCategory: kTISCategoryKeyboardInputSource as CFString,
             kTISPropertyInputSourceType: kTISTypeKeyboardLayout as CFString,
             kTISPropertyInputSourceIsASCIICapable: true,
+            kTISPropertyInputSourceIsEnabled: true,
             kTISPropertyInputSourceIsSelectCapable: true
         ]
         guard let list = TISCreateInputSourceList(filter as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource],
@@ -63,8 +70,6 @@ public enum InputSourceSwitcher {
         return list.first
     }
 
-    /// Checks BOTH that the source is a pure keyboard layout (not a Chinese/Japanese input mode that
-    /// may falsely report ASCII capability, e.g. WeType/Sogou/Rime) AND that it is ASCII-capable.
     private static func isASCIIKeyboardLayout(_ source: TISInputSource) -> Bool {
         guard let typeRaw = TISGetInputSourceProperty(source, kTISPropertyInputSourceType) else {
             return false
@@ -73,11 +78,22 @@ public enum InputSourceSwitcher {
         guard sourceType == (kTISTypeKeyboardLayout as String) else {
             return false
         }
+        return boolProperty(source, key: kTISPropertyInputSourceIsASCIICapable)
+    }
 
-        guard let asciiRaw = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable) else {
+    private static func isEnabled(_ source: TISInputSource) -> Bool {
+        boolProperty(source, key: kTISPropertyInputSourceIsEnabled)
+    }
+
+    private static func isSelectable(_ source: TISInputSource) -> Bool {
+        boolProperty(source, key: kTISPropertyInputSourceIsSelectCapable)
+    }
+
+    private static func boolProperty(_ source: TISInputSource, key: CFString) -> Bool {
+        guard let raw = TISGetInputSourceProperty(source, key) else {
             return false
         }
-        let cfBool = Unmanaged<CFBoolean>.fromOpaque(asciiRaw).takeUnretainedValue()
+        let cfBool = Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue()
         return CFBooleanGetValue(cfBool)
     }
 
