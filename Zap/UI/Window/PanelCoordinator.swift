@@ -52,6 +52,7 @@ public final class PanelCoordinator {
 
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
+        InputSourceSwitcher.switchToASCII()
 
         DispatchQueue.main.async { [weak self] in
             guard let self, self.launcherToken == token else { return }
@@ -172,6 +173,7 @@ public final class PanelCoordinator {
         panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: canvasSize), display: true)
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
+        InputSourceSwitcher.switchToASCII()
 
         DispatchQueue.main.async { [weak self] in
             guard let self, self.clipboardToken == token else { return }
