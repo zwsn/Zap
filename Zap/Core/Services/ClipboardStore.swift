@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import ImageIO
+import OSLog
 import SQLite3
 
 private nonisolated let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -14,16 +15,31 @@ public nonisolated enum ClipboardFilter: String, CaseIterable, Identifiable, Sen
     public var id: String { rawValue }
 }
 
+public nonisolated struct ClipboardPage: Sendable {
+    public let items: [ClipboardItem]
+    public let totalMatchingCount: Int
+    public let hasMore: Bool
+}
+
 public actor ClipboardStore {
     public static let shared = ClipboardStore()
 
+    /// Safety limits to prevent unbounded memory/disk usage on giant copies.
+    public static let maxTextBytes: Int = 2 * 1024 * 1024       // 2 MB
+    public static let maxImageBytes: Int = 25 * 1024 * 1024     // 25 MB
+    public static let maxStoredItems: Int = 5_000
+
+    private let logger = Logger(subsystem: "com.h3r4.zap", category: "ClipboardStore")
     private var db: OpaquePointer?
     public nonisolated let imagesDirectory: URL
     private let dbURL: URL
+    private let maxItemsCap: Int
 
     private init() {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         let baseDir = appSupport.appendingPathComponent("Zap", isDirectory: true)
+        self.maxItemsCap = Self.maxStoredItems
         let imgDir = baseDir.appendingPathComponent("images", isDirectory: true)
         try? FileManager.default.createDirectory(at: imgDir, withIntermediateDirectories: true)
 
@@ -34,6 +50,28 @@ public actor ClipboardStore {
         if sqlite3_open(dbURL.path, &handle) == SQLITE_OK {
             self.db = handle
             Self.configureAndMigrate(db: handle)
+        } else {
+            if let handle { sqlite3_close(handle) }
+            logger.error("Failed to open SQLite database at \(self.dbURL.path, privacy: .public)")
+        }
+    }
+
+    /// Designated initializer for isolated storage (e.g., unit tests).
+    public init(directoryURL: URL, maxItemsCap: Int = ClipboardStore.maxStoredItems) {
+        self.maxItemsCap = maxItemsCap
+        let imgDir = directoryURL.appendingPathComponent("images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: imgDir, withIntermediateDirectories: true)
+
+        self.imagesDirectory = imgDir
+        self.dbURL = directoryURL.appendingPathComponent("clipboard.sqlite")
+
+        var handle: OpaquePointer?
+        if sqlite3_open(dbURL.path, &handle) == SQLITE_OK {
+            self.db = handle
+            Self.configureAndMigrate(db: handle)
+        } else {
+            if let handle { sqlite3_close(handle) }
+            logger.error("Failed to open SQLite database at \(self.dbURL.path, privacy: .public)")
         }
     }
 
@@ -45,6 +83,7 @@ public actor ClipboardStore {
 
     private static func configureAndMigrate(db: OpaquePointer?) {
         guard let db else { return }
+        sqlite3_exec(db, "PRAGMA busy_timeout=3000;", nil, nil, nil)
         sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nil, nil, nil)
         sqlite3_exec(db, "PRAGMA synchronous=NORMAL;", nil, nil, nil)
         let sql = """
@@ -61,6 +100,7 @@ public actor ClipboardStore {
             created_at REAL NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_clipboard_created_at ON clipboard_items(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_clipboard_kind_created_at ON clipboard_items(kind, created_at DESC);
         """
         sqlite3_exec(db, sql, nil, nil, nil)
     }
@@ -74,6 +114,11 @@ public actor ClipboardStore {
         guard !trimmedCheck.isEmpty else { return false }
 
         let data = Data(text.utf8)
+        guard data.count <= Self.maxTextBytes else {
+            logger.info("Skipping oversized clipboard text (\(data.count) bytes)")
+            return false
+        }
+
         let hash = sha256Hex(data)
         let now = Date().timeIntervalSince1970
 
@@ -87,19 +132,32 @@ public actor ClipboardStore {
         """
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            logSQLiteError("prepare saveText")
+            return false
+        }
 
         sqlite3_bind_text(stmt, 1, text, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_int(stmt, 2, Int32(data.count))
+        sqlite3_bind_int64(stmt, 2, Int64(data.count))
         sqlite3_bind_text(stmt, 3, hash, -1, SQLITE_TRANSIENT)
         sqlite3_bind_double(stmt, 4, now)
 
-        return sqlite3_step(stmt) == SQLITE_DONE
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            logSQLiteError("step saveText")
+            return false
+        }
+
+        enforceMaxItemCap()
+        return true
     }
 
     @discardableResult
     public func saveImageData(_ rawData: Data, isPNG: Bool) -> Bool {
         guard let db else { return false }
+        guard !rawData.isEmpty, rawData.count <= Self.maxImageBytes else {
+            logger.info("Skipping empty or oversized raw clipboard image (\(rawData.count) bytes)")
+            return false
+        }
 
         let pngData: Data
         if isPNG {
@@ -112,7 +170,10 @@ public actor ClipboardStore {
             pngData = converted
         }
 
-        guard !pngData.isEmpty else { return false }
+        guard !pngData.isEmpty, pngData.count <= Self.maxImageBytes else {
+            logger.info("Skipping oversized PNG clipboard image (\(pngData.count) bytes)")
+            return false
+        }
         let hash = sha256Hex(pngData)
         let now = Date().timeIntervalSince1970
 
@@ -139,6 +200,7 @@ public actor ClipboardStore {
         do {
             try pngData.write(to: imageURL, options: .atomic)
         } catch {
+            logger.error("Failed to write clipboard image file: \(error.localizedDescription, privacy: .public)")
             return false
         }
 
@@ -149,6 +211,13 @@ public actor ClipboardStore {
             }
         }
 
+        func cleanupWrittenFiles() {
+            try? FileManager.default.removeItem(at: imageURL)
+            if let savedThumbName {
+                try? FileManager.default.removeItem(at: imagesDirectory.appendingPathComponent(savedThumbName))
+            }
+        }
+
         let sql = """
         INSERT INTO clipboard_items (kind, image_file, thumb_file, image_width, image_height, byte_size, content_hash, created_at)
         VALUES ('image', ?, ?, ?, ?, ?, ?, ?);
@@ -156,10 +225,8 @@ public actor ClipboardStore {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            try? FileManager.default.removeItem(at: imageURL)
-            if let savedThumbName {
-                try? FileManager.default.removeItem(at: imagesDirectory.appendingPathComponent(savedThumbName))
-            }
+            logSQLiteError("prepare saveImageData")
+            cleanupWrittenFiles()
             return false
         }
 
@@ -171,11 +238,18 @@ public actor ClipboardStore {
         }
         sqlite3_bind_int(stmt, 3, Int32(width))
         sqlite3_bind_int(stmt, 4, Int32(height))
-        sqlite3_bind_int(stmt, 5, Int32(pngData.count))
+        sqlite3_bind_int64(stmt, 5, Int64(pngData.count))
         sqlite3_bind_text(stmt, 6, hash, -1, SQLITE_TRANSIENT)
         sqlite3_bind_double(stmt, 7, now)
 
-        return sqlite3_step(stmt) == SQLITE_DONE
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            logSQLiteError("step saveImageData")
+            cleanupWrittenFiles()
+            return false
+        }
+
+        enforceMaxItemCap()
+        return true
     }
 
     // MARK: - Query & Search
@@ -183,9 +257,21 @@ public actor ClipboardStore {
     public func fetchItems(
         query rawQuery: String = "",
         filter: ClipboardFilter = .all,
-        limit: Int = 300
+        limit: Int = 300,
+        offset: Int = 0
     ) -> [ClipboardItem] {
-        guard let db else { return [] }
+        fetchPage(query: rawQuery, filter: filter, limit: limit, offset: offset).items
+    }
+
+    public func fetchPage(
+        query rawQuery: String = "",
+        filter: ClipboardFilter = .all,
+        limit: Int = 100,
+        offset: Int = 0
+    ) -> ClipboardPage {
+        guard let db else {
+            return ClipboardPage(items: [], totalMatchingCount: 0, hasMore: false)
+        }
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var conditions: [String] = []
@@ -216,17 +302,38 @@ public actor ClipboardStore {
         }
 
         let whereClause = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
+
+        // 1. Exact total matching count
+        let countSQL = "SELECT COUNT(*) FROM clipboard_items \(whereClause);"
+        var totalCount = 0
+        var countStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, countSQL, -1, &countStmt, nil) == SQLITE_OK {
+            var idx: Int32 = 1
+            for str in bindStrings {
+                sqlite3_bind_text(countStmt, idx, str, -1, SQLITE_TRANSIENT)
+                idx += 1
+            }
+            if sqlite3_step(countStmt) == SQLITE_ROW {
+                totalCount = Int(sqlite3_column_int64(countStmt, 0))
+            }
+        }
+        sqlite3_finalize(countStmt)
+
+        // 2. Requested page
         let sql = """
         SELECT id, kind, text_content, image_file, thumb_file, image_width, image_height, byte_size, content_hash, created_at
         FROM clipboard_items
         \(whereClause)
         ORDER BY created_at DESC
-        LIMIT ?;
+        LIMIT ? OFFSET ?;
         """
 
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            logSQLiteError("prepare fetchPage")
+            return ClipboardPage(items: [], totalMatchingCount: totalCount, hasMore: false)
+        }
 
         var bindIdx: Int32 = 1
         for str in bindStrings {
@@ -234,8 +341,10 @@ public actor ClipboardStore {
             bindIdx += 1
         }
         sqlite3_bind_int(stmt, bindIdx, Int32(limit))
+        sqlite3_bind_int(stmt, bindIdx + 1, Int32(offset))
 
         var items: [ClipboardItem] = []
+        items.reserveCapacity(min(limit, max(0, totalCount - offset)))
         while sqlite3_step(stmt) == SQLITE_ROW {
             let id = sqlite3_column_int64(stmt, 0)
             let kindRaw = columnString(stmt, 1) ?? "text"
@@ -245,7 +354,7 @@ public actor ClipboardStore {
             let thumbFile = columnString(stmt, 4)
             let width = sqlite3_column_type(stmt, 5) == SQLITE_NULL ? nil : Int(sqlite3_column_int(stmt, 5))
             let height = sqlite3_column_type(stmt, 6) == SQLITE_NULL ? nil : Int(sqlite3_column_int(stmt, 6))
-            let byteSize = Int(sqlite3_column_int(stmt, 7))
+            let byteSize = Int(sqlite3_column_int64(stmt, 7))
             let hash = columnString(stmt, 8) ?? ""
             let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
 
@@ -264,7 +373,8 @@ public actor ClipboardStore {
                 )
             )
         }
-        return items
+        let hasMore = (offset + items.count) < totalCount
+        return ClipboardPage(items: items, totalMatchingCount: totalCount, hasMore: hasMore)
     }
 
     public func itemCount() -> Int {
@@ -285,7 +395,6 @@ public actor ClipboardStore {
     public func deleteItem(id: Int64) {
         guard let db else { return }
 
-        // Fetch file names first
         let selectSQL = "SELECT image_file, thumb_file FROM clipboard_items WHERE id = ?;"
         var selectStmt: OpaquePointer?
         var filesToRemove: [String] = []
@@ -352,6 +461,46 @@ public actor ClipboardStore {
 
     // MARK: - Helpers
 
+    private func enforceMaxItemCap() {
+        guard let db, maxItemsCap > 0 else { return }
+        let current = itemCount()
+        guard current > maxItemsCap else { return }
+
+        let overflow = current - maxItemsCap
+        var idsToDelete: [Int64] = []
+        var filesToRemove: [String] = []
+
+        let selectSQL = """
+        SELECT id, image_file, thumb_file
+        FROM clipboard_items
+        ORDER BY created_at ASC
+        LIMIT ?;
+        """
+        var selectStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, selectSQL, -1, &selectStmt, nil) == SQLITE_OK {
+            sqlite3_bind_int(selectStmt, 1, Int32(overflow))
+            while sqlite3_step(selectStmt) == SQLITE_ROW {
+                idsToDelete.append(sqlite3_column_int64(selectStmt, 0))
+                if let img = columnString(selectStmt, 1) { filesToRemove.append(img) }
+                if let thumb = columnString(selectStmt, 2) { filesToRemove.append(thumb) }
+            }
+        }
+        sqlite3_finalize(selectStmt)
+
+        guard !idsToDelete.isEmpty else { return }
+        let deleteSQL = "DELETE FROM clipboard_items WHERE id = ?;"
+        var delStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, deleteSQL, -1, &delStmt, nil) == SQLITE_OK {
+            for id in idsToDelete {
+                sqlite3_bind_int64(delStmt, 1, id)
+                sqlite3_step(delStmt)
+                sqlite3_reset(delStmt)
+            }
+        }
+        sqlite3_finalize(delStmt)
+        removeFiles(filesToRemove)
+    }
+
     private func updateTimestampIfExists(hash: String, now: Double) -> Bool {
         guard let db else { return false }
         let sql = "UPDATE clipboard_items SET created_at = ? WHERE content_hash = ?;"
@@ -380,6 +529,13 @@ public actor ClipboardStore {
     private func sha256Hex(_ data: Data) -> String {
         let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func logSQLiteError(_ context: String) {
+        if let db, let cMsg = sqlite3_errmsg(db) {
+            let msg = String(cString: cMsg)
+            logger.error("SQLite error during \(context, privacy: .public): \(msg, privacy: .public)")
+        }
     }
 
     private func makeThumbnailJPEG(from source: CGImageSource, maxPixelSize: Int) -> Data? {

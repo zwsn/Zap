@@ -1,6 +1,25 @@
 import AppKit
 import Foundation
 
+/// Provides PNG immediately and synthesizes TIFF lazily only if a destination app explicitly requests TIFF.
+private final class LazyImagePasteboardProvider: NSObject, NSPasteboardItemDataProvider {
+    private let pngData: Data
+
+    init(pngData: Data) {
+        self.pngData = pngData
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        if type == .png {
+            item.setData(pngData, forType: .png)
+        } else if type == .tiff {
+            if let image = NSImage(data: pngData), let tiff = image.tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
+        }
+    }
+}
+
 public final class ClipboardMonitor {
     public static let shared = ClipboardMonitor()
 
@@ -8,6 +27,7 @@ public final class ClipboardMonitor {
     private var pruneTimer: Timer?
     private var lastChangeCount: Int
     private var ignoredChangeCount: Int?
+    private var activeImageProvider: LazyImagePasteboardProvider?
 
     public var onItemsDidChange: (() -> Void)?
 
@@ -21,6 +41,10 @@ public final class ClipboardMonitor {
     private let filePathTypes: Set<NSPasteboard.PasteboardType> = [
         .fileURL,
         NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    ]
+
+    private let imageFilenameExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "svg", "avif"
     ]
 
     private init() {
@@ -50,6 +74,7 @@ public final class ClipboardMonitor {
             Task { @MainActor in
                 let currentRetention = AppSettings.shared.clipboardRetention
                 await ClipboardStore.shared.prune(retention: currentRetention)
+                ClipboardImageCache.shared.clear()
             }
         }
         pruneTimer?.tolerance = 120
@@ -66,6 +91,7 @@ public final class ClipboardMonitor {
     public func copyBackToPasteboard(_ item: ClipboardItem) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
+        activeImageProvider = nil
 
         switch item.kind {
         case .text:
@@ -75,10 +101,13 @@ public final class ClipboardMonitor {
             guard let fileName = item.imageFileName else { return }
             let url = ClipboardStore.shared.imageURL(for: fileName)
             guard let data = try? Data(contentsOf: url) else { return }
-            pasteboard.setData(data, forType: .png)
-            if let image = NSImage(data: data), let tiff = image.tiffRepresentation {
-                pasteboard.setData(tiff, forType: .tiff)
-            }
+
+            let pbItem = NSPasteboardItem()
+            let provider = LazyImagePasteboardProvider(pngData: data)
+            pbItem.setData(data, forType: .png)
+            pbItem.setDataProvider(provider, forTypes: [.tiff])
+            pasteboard.writeObjects([pbItem])
+            activeImageProvider = provider
         }
 
         let newCount = pasteboard.changeCount
@@ -87,14 +116,24 @@ public final class ClipboardMonitor {
     }
 
     /// Copy plain text (e.g. calculator or currency result) to the pasteboard.
+    /// When `recordInHistory` is true, persists immediately instead of waiting for the 0.5s poll.
     public func copyPlainText(_ text: String, recordInHistory: Bool = true) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
+        activeImageProvider = nil
         pasteboard.setString(text, forType: .string)
-        if !recordInHistory {
-            let newCount = pasteboard.changeCount
-            ignoredChangeCount = newCount
-            lastChangeCount = newCount
+
+        let newCount = pasteboard.changeCount
+        ignoredChangeCount = newCount
+        lastChangeCount = newCount
+
+        if recordInHistory {
+            Task {
+                let saved = await ClipboardStore.shared.saveText(text)
+                if saved {
+                    await MainActor.run { self.onItemsDidChange?() }
+                }
+            }
         }
     }
 
@@ -122,56 +161,70 @@ public final class ClipboardMonitor {
             return
         }
 
-        // Prefer image when image data is present without plain text, or when PNG/TIFF is the primary payload
         let hasPNG = typeSet.contains(.png)
         let hasTIFF = typeSet.contains(.tiff)
         let hasString = typeSet.contains(.string)
 
-        if hasPNG, let pngData = pasteboard.data(forType: .png), !pngData.isEmpty {
-            // Note: some apps (e.g. Keynote/Pages) put both string and image; if string is empty/absent, treat as image.
-            let text = hasString ? (pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") : ""
-            if text.isEmpty {
-                Task {
-                    let saved = await ClipboardStore.shared.saveImageData(pngData, isPNG: true)
-                    if saved {
-                        await MainActor.run { self.onItemsDidChange?() }
-                    }
-                }
+        let rawString = hasString ? pasteboard.string(forType: .string) : nil
+        let trimmedString = rawString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        // When both image and string exist (e.g. "Copy Image" in Chrome/Safari/Slack puts PNG/TIFF + image URL or filename),
+        // prefer saving the image if the string is empty or merely an image URL / image filename.
+        let shouldPreferImage = (hasPNG || hasTIFF) && (trimmedString.isEmpty || looksLikeImageReferenceText(trimmedString))
+
+        if shouldPreferImage {
+            if hasPNG, let pngData = pasteboard.data(forType: .png), !pngData.isEmpty {
+                saveImageAsync(pngData, isPNG: true)
+                return
+            }
+            if hasTIFF, let tiffData = pasteboard.data(forType: .tiff), !tiffData.isEmpty {
+                saveImageAsync(tiffData, isPNG: false)
                 return
             }
         }
 
-        if hasString, let string = pasteboard.string(forType: .string) {
-            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                Task {
-                    let saved = await ClipboardStore.shared.saveText(string)
-                    if saved {
-                        await MainActor.run { self.onItemsDidChange?() }
-                    }
-                }
-                return
-            }
-        }
-
-        if hasPNG, let pngData = pasteboard.data(forType: .png), !pngData.isEmpty {
+        if let string = rawString, !trimmedString.isEmpty {
+            guard string.utf8.count <= ClipboardStore.maxTextBytes else { return }
             Task {
-                let saved = await ClipboardStore.shared.saveImageData(pngData, isPNG: true)
+                let saved = await ClipboardStore.shared.saveText(string)
                 if saved {
                     await MainActor.run { self.onItemsDidChange?() }
                 }
             }
+            return
+        }
+
+        if hasPNG, let pngData = pasteboard.data(forType: .png), !pngData.isEmpty {
+            saveImageAsync(pngData, isPNG: true)
             return
         }
 
         if hasTIFF, let tiffData = pasteboard.data(forType: .tiff), !tiffData.isEmpty {
-            Task {
-                let saved = await ClipboardStore.shared.saveImageData(tiffData, isPNG: false)
-                if saved {
-                    await MainActor.run { self.onItemsDidChange?() }
-                }
-            }
+            saveImageAsync(tiffData, isPNG: false)
             return
         }
+    }
+
+    private func saveImageAsync(_ data: Data, isPNG: Bool) {
+        guard data.count <= ClipboardStore.maxImageBytes else { return }
+        Task {
+            let saved = await ClipboardStore.shared.saveImageData(data, isPNG: isPNG)
+            if saved {
+                await MainActor.run { self.onItemsDidChange?() }
+            }
+        }
+    }
+
+    private func looksLikeImageReferenceText(_ trimmed: String) -> Bool {
+        guard !trimmed.contains("\n"), trimmed.count <= 512 else { return false }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("data:image/") {
+            return true
+        }
+        let ext = (lower as NSString).pathExtension
+        if !ext.isEmpty && imageFilenameExtensions.contains(ext) {
+            return true
+        }
+        return false
     }
 }

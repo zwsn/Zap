@@ -5,8 +5,9 @@ public nonisolated struct SearchResult: Identifiable, Equatable, Sendable {
         case app(AppItem)
         case openURL(url: URL)
         case webSearch(rule: WebSearchRule, query: String)
+        case fallbackGoogleSearch(query: String, url: URL)
         case calculator(expression: String, formattedResult: String, copyText: String)
-        case currency(currencyCode: String, title: String, subtitle: String, copyText: String, badge: String)
+        case currency(currencyCode: String, copyText: String)
         case currencyStatus(currencyCode: String, message: String, isError: Bool)
     }
 

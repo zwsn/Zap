@@ -50,6 +50,17 @@ public final class LauncherViewModel {
         round(baseIconSize * zoom)
     }
 
+    public static func googleChromeURL() -> URL? {
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") {
+            return appURL
+        }
+        let standardPath = "/Applications/Google Chrome.app"
+        if FileManager.default.fileExists(atPath: standardPath) {
+            return URL(fileURLWithPath: standardPath)
+        }
+        return nil
+    }
+
     public func prepareForDisplay() {
         query = ""
         results = []
@@ -125,16 +136,29 @@ public final class LauncherViewModel {
                 return
             }
             if let url = rule.buildURL(for: trimmed) {
-                NSWorkspace.shared.open(url)
+                if isCommandPressed {
+                    ClipboardMonitor.shared.copyPlainText(url.absoluteString, recordInHistory: true)
+                } else {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            onDismiss?(.execute)
+
+        case .fallbackGoogleSearch(_, let url):
+            if isCommandPressed {
+                ClipboardMonitor.shared.copyPlainText(url.absoluteString, recordInHistory: true)
+            } else {
+                openURLInGoogleChrome(url)
             }
             onDismiss?(.execute)
 
         case .calculator(_, let formattedResult, let copyText):
-            let textToCopy = isCommandPressed ? formattedResult : copyText
+            // Default Return copies the pure numeric result; Cmd+Return copies full "expr = result"
+            let textToCopy = isCommandPressed ? copyText : formattedResult
             ClipboardMonitor.shared.copyPlainText(textToCopy, recordInHistory: true)
             onDismiss?(.execute)
 
-        case .currency(_, _, _, let copyText, _):
+        case .currency(_, let copyText):
             ClipboardMonitor.shared.copyPlainText(copyText, recordInHistory: true)
             onDismiss?(.execute)
 
@@ -145,12 +169,51 @@ public final class LauncherViewModel {
         }
     }
 
+    private func openURLInGoogleChrome(_ url: URL) {
+        if let chromeURL = Self.googleChromeURL() {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.open([url], withApplicationAt: chromeURL, configuration: config) { _, error in
+                if error != nil {
+                    DispatchQueue.main.async {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     private func recomputeResults() {
         currencyFetchTask?.cancel()
         currencyFetchTask = nil
 
         let currentQuery = query
         if let currencyQuery = LauncherEngine.parseCurrencyQuery(currentQuery) {
+            let supplementaryApps: [SearchResult]
+            if currencyQuery.amount == nil {
+                supplementaryApps = FuzzyMatcher.search(
+                    query: currentQuery,
+                    apps: cachedApps,
+                    launchCounts: cachedLaunchCounts,
+                    limit: 4
+                ).map { app in
+                    let subtitle = app.name.caseInsensitiveCompare(app.englishName) == .orderedSame
+                        ? app.path
+                        : "\(app.englishName) · \(app.path)"
+                    return SearchResult(
+                        id: "app-\(app.id)",
+                        kind: .app(app),
+                        title: app.name,
+                        subtitle: subtitle,
+                        badge: nil
+                    )
+                }
+            } else {
+                supplementaryApps = []
+            }
+
             Task {
                 let cached = await ExchangeRateService.shared.cachedQuote(for: currencyQuery.currency)
                 let stale = await ExchangeRateService.shared.isStale(cached)
@@ -160,11 +223,15 @@ public final class LauncherViewModel {
                     query: currencyQuery,
                     quote: cached,
                     isLoading: stale || cached == nil
-                )
+                ) + supplementaryApps
                 self.selectedIndex = 0
 
                 if stale || cached == nil {
-                    self.triggerCurrencyFetch(for: currencyQuery.currency, force: false)
+                    self.triggerCurrencyFetch(
+                        for: currencyQuery.currency,
+                        force: false,
+                        supplementaryApps: supplementaryApps
+                    )
                 }
             }
             return
@@ -180,18 +247,23 @@ public final class LauncherViewModel {
         selectedIndex = 0
     }
 
-    private func triggerCurrencyFetch(for currency: CurrencyCode, force: Bool) {
+    private func triggerCurrencyFetch(
+        for currency: CurrencyCode,
+        force: Bool,
+        supplementaryApps: [SearchResult] = []
+    ) {
         let capturedQuery = query
         currencyFetchTask?.cancel()
         currencyFetchTask = Task {
-            let latest = await ExchangeRateService.shared.fetchLatest(for: currency, force: force)
+            let outcome = await ExchangeRateService.shared.fetchLatest(for: currency, force: force)
             guard !Task.isCancelled, self.query == capturedQuery else { return }
             guard let currencyQuery = LauncherEngine.parseCurrencyQuery(capturedQuery) else { return }
             self.results = LauncherEngine.buildCurrencyResults(
                 query: currencyQuery,
-                quote: latest,
-                isLoading: false
-            )
+                quote: outcome.quote,
+                isLoading: false,
+                refreshFailed: outcome.didFailRefresh
+            ) + supplementaryApps
             if self.selectedIndex >= self.results.count {
                 self.selectedIndex = 0
             }

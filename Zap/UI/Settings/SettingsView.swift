@@ -28,12 +28,13 @@ public struct SettingsView: View {
                     Label("网页搜索", systemImage: "globe")
                 }
         }
-        .frame(width: 600, height: 470)
+        .frame(width: 600, height: 500)
     }
 }
 
 private struct GeneralSettingsTab: View {
     @Bindable var settings: AppSettings
+    @Bindable private var hotkeyManager = HotkeyManager.shared
     @State private var isRefreshingApps = false
     @State private var appCount: Int = 0
 
@@ -46,17 +47,24 @@ private struct GeneralSettingsTab: View {
             Section("全局快捷键") {
                 HotkeyRecorderView(
                     title: "呼出主启动器面板",
-                    descriptor: $settings.launcherHotkey
+                    slot: .launcher,
+                    descriptor: $settings.launcherHotkey,
+                    conflictingDescriptor: settings.clipboardHotkey,
+                    registrationError: hotkeyManager.registrationErrors[.launcher]
                 )
 
                 HotkeyRecorderView(
                     title: "呼出剪切板历史面板",
-                    descriptor: $settings.clipboardHotkey
+                    slot: .clipboard,
+                    descriptor: $settings.clipboardHotkey,
+                    conflictingDescriptor: settings.launcherHotkey,
+                    registrationError: hotkeyManager.registrationErrors[.clipboard]
                 )
 
                 HStack {
                     Spacer()
                     Button("恢复默认快捷键") {
+                        HotkeyRecorderCoordinator.shared.stopRecording()
                         settings.resetHotkeys()
                     }
                 }
@@ -71,6 +79,8 @@ private struct GeneralSettingsTab: View {
                         isRefreshingApps = true
                         Task {
                             await AppIndexer.shared.refresh()
+                            IconCache.shared.clear()
+                            PanelCoordinator.shared.launcherViewModel.refreshAppSnapshot()
                             let snap = await AppIndexer.shared.snapshot()
                             appCount = snap.apps.count
                             isRefreshingApps = false
@@ -83,9 +93,10 @@ private struct GeneralSettingsTab: View {
             Section("功能快捷语法说明") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("• App 启动：输入首字母或拼音，↩ 启动，⌘↩ 在访达中显示")
-                    Text("• 网页搜索：输入前缀 + 空格 + 搜索词，例如 gg swift")
-                    Text("• 计算器：直接输入算式，例如 (12.5 + 30) * 2，↩ 复制算式与结果")
-                    Text("• 汇率换算：输入 usd 100 或 usdt 100，显示实时人民币汇率及 ×/÷ 换算")
+                    Text("• 直达网址：输入域名或 localhost:端口（如 github.com），↩ 打开，⌘↩ 复制链接")
+                    Text("• 网页搜索：前缀 + 空格 + 搜索词（如 gg swift）；无任何匹配时默认用 Google Chrome 进行 Google 搜索")
+                    Text("• 计算器：直接输入算式（如 (12.5 + 30) * 2），↩ 复制纯结果，⌘↩ 复制完整算式")
+                    Text("• 汇率换算：输入 usd 100 或 usdt 100，显示实时人民币汇率及 ×/÷ 换算，↩ 复制纯数字")
                 }
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
@@ -93,9 +104,17 @@ private struct GeneralSettingsTab: View {
         }
         .formStyle(.grouped)
         .task {
-            let snap = await AppIndexer.shared.snapshot()
-            appCount = snap.apps.count
+            await refreshState()
         }
+        .onChange(of: settings.settingsRefreshTrigger) { _, _ in
+            Task { await refreshState() }
+        }
+    }
+
+    private func refreshState() async {
+        settings.syncLaunchAtLoginStatus()
+        let snap = await AppIndexer.shared.snapshot()
+        appCount = snap.apps.count
     }
 }
 
@@ -214,7 +233,7 @@ private struct ClipboardSettingsTab: View {
                 }
                 .pickerStyle(.segmented)
 
-                Text("仅保存纯文本与图片，自动忽略文件拷贝与密码管理器敏感内容。")
+                Text("仅保存纯文本与图片，自动忽略文件拷贝、过大内容与密码管理器敏感内容。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
@@ -235,13 +254,18 @@ private struct ClipboardSettingsTab: View {
         .task {
             itemCount = await ClipboardStore.shared.itemCount()
         }
+        .onChange(of: settings.settingsRefreshTrigger) { _, _ in
+            Task {
+                itemCount = await ClipboardStore.shared.itemCount()
+            }
+        }
         .confirmationDialog("确认清空所有剪切板历史记录？", isPresented: $showClearConfirm) {
             Button("确认清空", role: .destructive) {
                 Task {
                     await ClipboardStore.shared.clearAll()
                     ClipboardImageCache.shared.clear()
                     itemCount = 0
-                    ClipboardMonitor.shared.onItemsDidChange?()
+                    PanelCoordinator.shared.reloadClipboardIfVisible()
                 }
             }
             Button("取消", role: .cancel) {}
@@ -318,12 +342,18 @@ private struct WebSearchSettingsTab: View {
             .padding(12)
         }
         .sheet(isPresented: $isAddingNew) {
-            WebSearchRuleEditorSheet(rule: nil) { newRule in
+            let existing = Set(settings.webSearchRules.map { $0.keyword.lowercased() })
+            WebSearchRuleEditorSheet(rule: nil, existingKeywords: existing) { newRule in
                 settings.webSearchRules.append(newRule)
             }
         }
         .sheet(item: $editingRule) { rule in
-            WebSearchRuleEditorSheet(rule: rule) { updated in
+            let existing = Set(
+                settings.webSearchRules
+                    .filter { $0.id != rule.id }
+                    .map { $0.keyword.lowercased() }
+            )
+            WebSearchRuleEditorSheet(rule: rule, existingKeywords: existing) { updated in
                 if let idx = settings.webSearchRules.firstIndex(where: { $0.id == updated.id }) {
                     settings.webSearchRules[idx] = updated
                 }
@@ -334,6 +364,7 @@ private struct WebSearchSettingsTab: View {
 
 private struct WebSearchRuleEditorSheet: View {
     let existingRule: WebSearchRule?
+    let existingKeywords: Set<String>
     let onSave: (WebSearchRule) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -341,18 +372,40 @@ private struct WebSearchRuleEditorSheet: View {
     @State private var keyword: String
     @State private var urlTemplate: String
 
-    init(rule: WebSearchRule?, onSave: @escaping (WebSearchRule) -> Void) {
+    init(rule: WebSearchRule?, existingKeywords: Set<String>, onSave: @escaping (WebSearchRule) -> Void) {
         self.existingRule = rule
+        self.existingKeywords = existingKeywords
         self.onSave = onSave
         _name = State(initialValue: rule?.name ?? "")
         _keyword = State(initialValue: rule?.keyword ?? "")
         _urlTemplate = State(initialValue: rule?.urlTemplate ?? "https://")
     }
 
+    private var normalizedKeyword: String {
+        keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private var isDuplicateKeyword: Bool {
+        !normalizedKeyword.isEmpty && existingKeywords.contains(normalizedKeyword)
+    }
+
+    private var validationError: String? {
+        if normalizedKeyword.isEmpty { return nil }
+        if normalizedKeyword.contains(where: { $0.isWhitespace }) {
+            return "关键词前缀不能包含空格或空白字符"
+        }
+        if isDuplicateKeyword {
+            return "关键词 “\(normalizedKeyword)” 已存在，请使用其他前缀"
+        }
+        return nil
+    }
+
     private var isValid: Bool {
-        let k = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let u = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !k.isEmpty && !k.contains(" ") && (u.hasPrefix("http://") || u.hasPrefix("https://"))
+        return !normalizedKeyword.isEmpty
+            && !normalizedKeyword.contains(where: { $0.isWhitespace })
+            && !isDuplicateKeyword
+            && (u.hasPrefix("http://") || u.hasPrefix("https://"))
     }
 
     var body: some View {
@@ -366,6 +419,12 @@ private struct WebSearchRuleEditorSheet: View {
                 TextField("显示名称 (可选，如 Google)", text: $name)
             }
             .formStyle(.grouped)
+
+            if let error = validationError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.red)
+            }
 
             Text("提示：使用 {query} 作为搜索词占位符；如果不写 {query}，搜索词会自动拼接在网址末尾。")
                 .font(.system(size: 11.5))

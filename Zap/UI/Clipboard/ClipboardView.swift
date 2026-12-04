@@ -96,6 +96,9 @@ public struct ClipboardView: View {
                                     isSelected: index == viewModel.selectedIndex
                                 )
                                 .id(item.id)
+                                .onAppear {
+                                    viewModel.loadMoreIfNeeded(currentItem: item)
+                                }
                                 .onTapGesture(count: 2) {
                                     viewModel.selectedIndex = index
                                     viewModel.copy(item: item)
@@ -103,6 +106,12 @@ public struct ClipboardView: View {
                                 .onTapGesture {
                                     viewModel.selectedIndex = index
                                 }
+                            }
+
+                            if viewModel.hasMore {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .padding(.vertical, 8)
                             }
                         }
                         .padding(6)
@@ -135,19 +144,7 @@ public struct ClipboardView: View {
                                 .padding(14)
                         }
                     case .image:
-                        ZStack {
-                            Color.primary.opacity(0.04)
-                            if let image = ClipboardImageCache.shared.fullImage(for: item) {
-                                Image(nsImage: image)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .padding(14)
-                            } else {
-                                Text("无法加载图片")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Color.secondary)
-                            }
-                        }
+                        AsyncClipboardPreviewImage(item: item)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -190,9 +187,7 @@ public struct ClipboardView: View {
             HStack(spacing: 12) {
                 switch item.kind {
                 case .text:
-                    let text = item.textContent ?? ""
-                    let lines = text.components(separatedBy: .newlines).count
-                    Text("纯文本 · \(text.count) 字符 · \(lines) 行 · \(item.formattedByteSize)")
+                    Text("纯文本 · \(item.characterCount) 字符 · \(item.lineCount) 行 · \(item.formattedByteSize)")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.secondary.opacity(0.85))
                 case .image:
@@ -211,13 +206,20 @@ public struct ClipboardView: View {
         .background(Color.primary.opacity(0.03))
     }
 
+    private var footerCountLabel: String {
+        if viewModel.items.count < viewModel.totalMatchingCount {
+            return "已加载 \(viewModel.items.count) / 共 \(viewModel.totalMatchingCount) 条"
+        }
+        return "共 \(viewModel.totalMatchingCount) 条"
+    }
+
     private var footerBar: some View {
         HStack {
-            Text("共 \(viewModel.items.count) 条 · 保留期：\(AppSettings.shared.clipboardRetention.title)")
+            Text("\(footerCountLabel) · 保留期：\(AppSettings.shared.clipboardRetention.title)")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondary)
             Spacer()
-            Text("↑↓ 预览 · ↩ 重新复制 · ⌘⌫ 删除 · Esc 关闭")
+            Text("↑↓ 预览 · ↩ 复制 · ⌃⌫/空搜索⌘⌫ 删除 · Esc 关闭")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondary.opacity(0.85))
         }
@@ -227,9 +229,51 @@ public struct ClipboardView: View {
     }
 }
 
+private struct AsyncClipboardPreviewImage: View {
+    let item: ClipboardItem
+    @State private var loadedImage: NSImage?
+    @State private var didFail = false
+
+    var body: some View {
+        ZStack {
+            Color.primary.opacity(0.04)
+            if let image = loadedImage ?? ClipboardImageCache.shared.cachedFullImage(for: item) {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .padding(14)
+            } else if didFail {
+                Text("无法加载图片")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.secondary)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+        .task(id: item.id) {
+            didFail = false
+            if let cached = ClipboardImageCache.shared.cachedFullImage(for: item) {
+                loadedImage = cached
+                return
+            }
+            loadedImage = nil
+            let decoded = await ClipboardImageCache.shared.loadFullImage(for: item)
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                loadedImage = decoded
+            } else {
+                didFail = true
+            }
+        }
+    }
+}
+
 private struct ClipboardRowView: View {
     let item: ClipboardItem
     let isSelected: Bool
+
+    @State private var thumbImage: NSImage?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -256,6 +300,16 @@ private struct ClipboardRowView: View {
                 .fill(isSelected ? Color.accentColor : Color.clear)
         )
         .contentShape(Rectangle())
+        .task(id: item.id) {
+            guard item.kind == .image else { return }
+            if let cached = ClipboardImageCache.shared.cachedThumbnail(for: item) {
+                thumbImage = cached
+                return
+            }
+            let decoded = await ClipboardImageCache.shared.loadThumbnail(for: item)
+            guard !Task.isCancelled else { return }
+            thumbImage = decoded
+        }
     }
 
     @ViewBuilder
@@ -270,7 +324,7 @@ private struct ClipboardRowView: View {
                     .foregroundStyle(isSelected ? Color.white : Color.secondary)
             }
         case .image:
-            if let thumb = ClipboardImageCache.shared.thumbnail(for: item) {
+            if let thumb = thumbImage ?? ClipboardImageCache.shared.cachedThumbnail(for: item) {
                 Image(nsImage: thumb)
                     .resizable()
                     .aspectRatio(contentMode: .fill)

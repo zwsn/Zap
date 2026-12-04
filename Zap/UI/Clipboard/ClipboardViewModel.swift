@@ -3,21 +3,38 @@ import Observation
 
 @Observable
 public final class ClipboardViewModel {
+    private static let pageSize = 100
+    private static let exactDateStyle = Date.FormatStyle()
+        .locale(Locale(identifier: "en_US_POSIX"))
+        .year(.defaultDigits)
+        .month(.twoDigits)
+        .day(.twoDigits)
+        .hour(.twoDigits(amPM: .omitted))
+        .minute(.twoDigits)
+        .second(.twoDigits)
+    private static let shortDateStyle = Date.FormatStyle()
+        .locale(Locale(identifier: "en_US_POSIX"))
+        .month(.twoDigits)
+        .day(.twoDigits)
+
     public var searchQuery: String = "" {
         didSet {
             guard searchQuery != oldValue else { return }
-            reloadItems()
+            scheduleReload(debounced: !searchQuery.isEmpty)
         }
     }
 
     public var filter: ClipboardFilter = .all {
         didSet {
             guard filter != oldValue else { return }
-            reloadItems()
+            scheduleReload(debounced: false)
         }
     }
 
     public var items: [ClipboardItem] = []
+    public var totalMatchingCount: Int = 0
+    public var hasMore: Bool = false
+    public var isLoadingMore: Bool = false
     public var selectedIndex: Int = 0
     public var focusTrigger: Int = 0
     public var visibilityPhase: PanelVisibilityPhase = .hidden
@@ -25,6 +42,7 @@ public final class ClipboardViewModel {
     public var onDismiss: ((PanelDismissReason) -> Void)?
 
     private var fetchTask: Task<Void, Never>?
+    private var loadMoreTask: Task<Void, Never>?
 
     public var selectedItem: ClipboardItem? {
         guard items.indices.contains(selectedIndex) else { return nil }
@@ -40,16 +58,79 @@ public final class ClipboardViewModel {
     }
 
     public func reloadItems() {
+        scheduleReload(debounced: false)
+    }
+
+    private func scheduleReload(debounced: Bool) {
         fetchTask?.cancel()
+        loadMoreTask?.cancel()
+        isLoadingMore = false
+
         let query = searchQuery
         let currentFilter = filter
         fetchTask = Task {
-            let fetched = await ClipboardStore.shared.fetchItems(query: query, filter: currentFilter, limit: 300)
-            guard !Task.isCancelled else { return }
-            self.items = fetched
-            if self.selectedIndex >= fetched.count {
-                self.selectedIndex = max(0, fetched.count - 1)
+            if debounced {
+                try? await Task.sleep(for: .milliseconds(90))
+                guard !Task.isCancelled else { return }
             }
+            let page = await ClipboardStore.shared.fetchPage(
+                query: query,
+                filter: currentFilter,
+                limit: Self.pageSize,
+                offset: 0
+            )
+            guard !Task.isCancelled else { return }
+            self.items = page.items
+            self.totalMatchingCount = page.totalMatchingCount
+            self.hasMore = page.hasMore
+            if self.selectedIndex >= page.items.count {
+                self.selectedIndex = max(0, page.items.count - 1)
+            }
+        }
+    }
+
+    public func loadMoreIfNeeded(currentItem: ClipboardItem) {
+        guard hasMore, !isLoadingMore else { return }
+        guard let idx = items.firstIndex(where: { $0.id == currentItem.id }),
+              idx >= max(0, items.count - 15) else {
+            return
+        }
+        loadNextPage()
+    }
+
+    public func loadMoreIfNearEnd() {
+        guard hasMore, !isLoadingMore else { return }
+        if selectedIndex >= max(0, items.count - 15) {
+            loadNextPage()
+        }
+    }
+
+    private func loadNextPage() {
+        isLoadingMore = true
+        let query = searchQuery
+        let currentFilter = filter
+        let currentOffset = items.count
+
+        loadMoreTask?.cancel()
+        loadMoreTask = Task {
+            let page = await ClipboardStore.shared.fetchPage(
+                query: query,
+                filter: currentFilter,
+                limit: Self.pageSize,
+                offset: currentOffset
+            )
+            guard !Task.isCancelled else { return }
+            // Verify query/filter didn't change mid-flight
+            guard self.searchQuery == query, self.filter == currentFilter else {
+                self.isLoadingMore = false
+                return
+            }
+            let existingIDs = Set(self.items.map(\.id))
+            let newItems = page.items.filter { !existingIDs.contains($0.id) }
+            self.items.append(contentsOf: newItems)
+            self.totalMatchingCount = page.totalMatchingCount
+            self.hasMore = page.hasMore
+            self.isLoadingMore = false
         }
     }
 
@@ -61,6 +142,7 @@ public final class ClipboardViewModel {
     public func moveSelectionDown() {
         guard !items.isEmpty else { return }
         selectedIndex = (selectedIndex + 1) % items.count
+        loadMoreIfNearEnd()
     }
 
     public func copySelected() {
@@ -87,10 +169,7 @@ public final class ClipboardViewModel {
     }
 
     public static func formatExactDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return formatter.string(from: date)
+        date.formatted(exactDateStyle)
     }
 
     public static func formatRelativeDate(_ date: Date) -> String {
@@ -103,8 +182,6 @@ public final class ClipboardViewModel {
         if hours < 24 { return "\(hours)小时前" }
         let days = hours / 24
         if days < 30 { return "\(days)天前" }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd"
-        return formatter.string(from: date)
+        return date.formatted(shortDateStyle)
     }
 }

@@ -71,7 +71,6 @@ public final class PanelCoordinator {
         if immediate {
             launcherViewModel.visibilityPhase = .hidden
             panel.orderOut(nil)
-            IconCache.shared.clear()
             return
         }
 
@@ -89,7 +88,6 @@ public final class PanelCoordinator {
             guard let self, self.launcherToken == token else { return }
             panel.orderOut(nil)
             self.launcherViewModel.visibilityPhase = .hidden
-            IconCache.shared.clear()
         }
     }
 
@@ -99,8 +97,8 @@ public final class PanelCoordinator {
     }
 
     private func positionLauncherCanvas(panel: FloatingPanel) {
+        guard let screen = activeScreen() else { return }
         let zoom = AppSettings.shared.launcherZoomLevel
-        let screen = activeScreen()
         let visibleFrame = screen.visibleFrame
 
         let cardWidth = LauncherViewModel.scaledWidth(zoom: zoom)
@@ -166,7 +164,7 @@ public final class PanelCoordinator {
             width: clipboardCardSize.width + pad * 2,
             height: clipboardCardSize.height + pad * 2
         )
-        let screen = activeScreen()
+        guard let screen = activeScreen() else { return }
         let visibleFrame = screen.visibleFrame
         let x = round(visibleFrame.midX - canvasSize.width / 2)
         let y = round(visibleFrame.midY - canvasSize.height / 2 + 24)
@@ -193,7 +191,7 @@ public final class PanelCoordinator {
         if immediate {
             clipboardViewModel.visibilityPhase = .hidden
             panel.orderOut(nil)
-            ClipboardImageCache.shared.clear()
+            ClipboardImageCache.shared.clearPreviewOnly()
             return
         }
 
@@ -211,7 +209,7 @@ public final class PanelCoordinator {
             guard let self, self.clipboardToken == token else { return }
             panel.orderOut(nil)
             self.clipboardViewModel.visibilityPhase = .hidden
-            ClipboardImageCache.shared.clear()
+            ClipboardImageCache.shared.clearPreviewOnly()
         }
     }
 
@@ -251,6 +249,8 @@ public final class PanelCoordinator {
         hideLauncher(reason: .cancel, immediate: true)
         hideClipboard(reason: .cancel, immediate: true)
 
+        AppSettings.shared.settingsRefreshTrigger += 1
+
         if let window = settingsWindow {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -258,7 +258,7 @@ public final class PanelCoordinator {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 470),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 500),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -275,11 +275,11 @@ public final class PanelCoordinator {
 
     // MARK: - Screen Helper
 
-    private func activeScreen() -> NSScreen {
+    private func activeScreen() -> NSScreen? {
         let mouse = NSEvent.mouseLocation
         if let matched = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
             return matched
         }
-        return NSScreen.main ?? NSScreen.screens.first!
+        return NSScreen.main ?? NSScreen.screens.first
     }
 }
