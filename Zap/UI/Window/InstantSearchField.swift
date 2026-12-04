@@ -14,17 +14,27 @@ private final class ZapSearchTextField: NSTextField {
         }
 
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let code = Int(event.keyCode)
+
         if flags == .command {
-            let code = Int(event.keyCode)
             if code == kVK_Return || code == kVK_ANSI_KeypadEnter {
                 onCommandReturn?()
                 return true
             }
-            if code == kVK_Delete, let onCommandDelete {
+            // Only intercept Cmd+Delete for item deletion when search text is empty;
+            // otherwise let macOS perform standard "delete to start of line" in the search field.
+            if code == kVK_Delete, stringValue.isEmpty, let onCommandDelete {
                 onCommandDelete()
                 return true
             }
         }
+
+        // Ctrl+Delete always deletes the selected item even while searching
+        if flags == .control, code == kVK_Delete, let onCommandDelete {
+            onCommandDelete()
+            return true
+        }
+
         return super.performKeyEquivalent(with: event)
     }
 }

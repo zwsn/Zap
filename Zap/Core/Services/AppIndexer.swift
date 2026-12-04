@@ -8,9 +8,14 @@ public actor AppIndexer {
     private var launchCounts: [String: Int] = [:]
     private var directorySources: [DispatchSourceFileSystemObject] = []
     private var debounceTask: Task<Void, Never>?
+    private var onAppsDidChange: (@Sendable () -> Void)?
 
     private init() {
         self.launchCounts = UserDefaults.standard.dictionary(forKey: "zap.appLaunchCounts") as? [String: Int] ?? [:]
+    }
+
+    public func setOnAppsDidChange(_ handler: (@Sendable () -> Void)?) {
+        self.onAppsDidChange = handler
     }
 
     public func start() async {
@@ -28,8 +33,11 @@ public actor AppIndexer {
     }
 
     public func refresh() async {
-        let scanned = Self.scanApplications()
+        let scanned = await Task.detached(priority: .utility) {
+            Self.scanApplications()
+        }.value
         cachedApps = scanned
+        onAppsDidChange?()
     }
 
     private func setupWatchers() {
@@ -81,6 +89,7 @@ public actor AppIndexer {
             ("/Applications", 2),
             ("/System/Applications", 2),
             ("/System/Applications/Utilities", 1),
+            ("/System/Library/CoreServices/Applications", 1),
             (homeApps, 2)
         ]
 
@@ -134,7 +143,10 @@ public actor AppIndexer {
         let fm = FileManager.default
         let url = URL(fileURLWithPath: path)
         let rawFileName = url.deletingPathExtension().lastPathComponent
-        let localizedName = fm.displayName(atPath: path).replacingOccurrences(of: ".app", with: "")
+        let rawDisplayName = fm.displayName(atPath: path)
+        let localizedName = rawDisplayName.lowercased().hasSuffix(".app")
+            ? String(rawDisplayName.dropLast(4))
+            : rawDisplayName
 
         let infoPlistURL = url.appendingPathComponent("Contents/Info.plist")
         let plist = NSDictionary(contentsOf: infoPlistURL)

@@ -7,6 +7,9 @@ public nonisolated struct CurrencyQuery: Equatable, Sendable {
 }
 
 public nonisolated enum LauncherEngine {
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    private static let displayLocale = Locale(identifier: "en_US")
+
     /// Parse `usd 100`, `usd100`, `usdt 25.5`, `usd`, `usdt` (case-insensitive).
     public static func parseCurrencyQuery(_ rawInput: String) -> CurrencyQuery? {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,7 +49,8 @@ public nonisolated enum LauncherEngine {
     public static func buildCurrencyResults(
         query: CurrencyQuery,
         quote: ExchangeRateQuote?,
-        isLoading: Bool
+        isLoading: Bool,
+        refreshFailed: Bool = false
     ) -> [SearchResult] {
         let code = query.currency.rawValue
         guard let quote else {
@@ -66,28 +70,30 @@ public nonisolated enum LauncherEngine {
                         id: "currency-error-\(code)",
                         kind: .currencyStatus(currencyCode: code, message: "无法获取 \(code)/CNY 汇率，请检查网络", isError: true),
                         title: "获取 \(code) / CNY 汇率失败",
-                        subtitle: "请检查网络连接后重试",
+                        subtitle: "请检查网络连接后按回车重试",
                         badge: code
                     )
                 ]
             }
         }
 
-        let rateStr = formatNumber(quote.rate, maxFraction: 4)
+        let rateDisplay = formatNumber(quote.rate, maxFraction: 4, grouping: true)
+        let rateCopy = formatNumber(quote.rate, maxFraction: 4, grouping: false)
         let timeText = relativeUpdateTime(quote.updatedAt)
-        let statusSuffix = isLoading ? " · 更新中…" : " · \(timeText) (\(quote.source))"
+        let statusSuffix: String
+        if isLoading {
+            statusSuffix = " · 更新中…"
+        } else if refreshFailed {
+            statusSuffix = " · 刷新失败，显示缓存 (\(timeText))"
+        } else {
+            statusSuffix = " · \(timeText) (\(quote.source))"
+        }
 
         var results: [SearchResult] = [
             SearchResult(
                 id: "currency-rate-\(code)",
-                kind: .currency(
-                    currencyCode: code,
-                    title: "1 \(code) = \(rateStr) CNY",
-                    subtitle: "当前最新汇率\(statusSuffix) · 回车复制汇率",
-                    copyText: rateStr,
-                    badge: "汇率"
-                ),
-                title: "1 \(code) = \(rateStr) CNY",
+                kind: .currency(currencyCode: code, copyText: rateCopy),
+                title: "1 \(code) = \(rateDisplay) CNY",
                 subtitle: "当前最新汇率\(statusSuffix) · 回车复制",
                 badge: "汇率"
             )
@@ -96,21 +102,17 @@ public nonisolated enum LauncherEngine {
         if let amount = query.amount, let amountDisplay = query.amountString {
             let multiplied = amount * quote.rate
             let divided = quote.rate > 0 ? amount / quote.rate : 0
-            let mulStr = formatNumber(multiplied, maxFraction: 2)
-            let divStr = formatNumber(divided, maxFraction: 4)
+            let mulDisplay = formatNumber(multiplied, maxFraction: 2, grouping: true)
+            let mulCopy = formatNumber(multiplied, maxFraction: 2, grouping: false)
+            let divDisplay = formatNumber(divided, maxFraction: 4, grouping: true)
+            let divCopy = formatNumber(divided, maxFraction: 4, grouping: false)
 
             results.append(
                 SearchResult(
                     id: "currency-mul-\(code)-\(amountDisplay)",
-                    kind: .currency(
-                        currencyCode: code,
-                        title: "\(mulStr) CNY",
-                        subtitle: "\(amountDisplay) \(code) × \(rateStr) = \(mulStr) CNY · 回车复制",
-                        copyText: mulStr,
-                        badge: "× 汇率"
-                    ),
-                    title: "\(mulStr) CNY",
-                    subtitle: "\(amountDisplay) \(code) × \(rateStr) = \(mulStr) CNY · 回车复制",
+                    kind: .currency(currencyCode: code, copyText: mulCopy),
+                    title: "\(mulDisplay) CNY",
+                    subtitle: "\(amountDisplay) \(code) × \(rateDisplay) = \(mulDisplay) CNY · 回车复制纯数字",
                     badge: "× 汇率"
                 )
             )
@@ -118,15 +120,9 @@ public nonisolated enum LauncherEngine {
             results.append(
                 SearchResult(
                     id: "currency-div-\(code)-\(amountDisplay)",
-                    kind: .currency(
-                        currencyCode: code,
-                        title: "\(divStr) \(code)",
-                        subtitle: "\(amountDisplay) CNY ÷ \(rateStr) = \(divStr) \(code) · 回车复制",
-                        copyText: divStr,
-                        badge: "÷ 汇率"
-                    ),
-                    title: "\(divStr) \(code)",
-                    subtitle: "\(amountDisplay) CNY ÷ \(rateStr) = \(divStr) \(code) · 回车复制",
+                    kind: .currency(currencyCode: code, copyText: divCopy),
+                    title: "\(divDisplay) \(code)",
+                    subtitle: "\(amountDisplay) CNY ÷ \(rateDisplay) = \(divDisplay) \(code) · 回车复制纯数字",
                     badge: "÷ 汇率"
                 )
             )
@@ -145,22 +141,32 @@ public nonisolated enum LauncherEngine {
         return results
     }
 
+    public static func buildGoogleSearchURL(for query: String) -> URL? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#?/"))
+        let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: allowed) ?? trimmed
+        return URL(string: "https://www.google.com/search?q=\(encoded)")
+    }
+
     public static func evaluateNonCurrency(
         rawInput: String,
         apps: [AppItem],
         launchCounts: [String: Int],
         webSearchRules: [WebSearchRule]
     ) -> [SearchResult] {
-        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep trailing whitespace intact so "<keyword> " triggers active web search mode
+        let leadingTrimmed = String(rawInput.drop(while: { $0.isWhitespace || $0.isNewline }))
+        let trimmed = leadingTrimmed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
         var results: [SearchResult] = []
         let enabledRules = webSearchRules.filter { $0.isEnabled && !$0.keyword.isEmpty && !$0.urlTemplate.isEmpty }
 
-        // 1. Web Search with keyword + space + query
-        if let spaceIdx = trimmed.firstIndex(where: { $0.isWhitespace }) {
-            let prefix = String(trimmed[..<spaceIdx]).lowercased()
-            let searchQuery = String(trimmed[trimmed.index(after: spaceIdx)...])
+        // 1. Web Search with keyword + space (+ optional query)
+        if let spaceIdx = leadingTrimmed.firstIndex(where: { $0.isWhitespace }) {
+            let prefix = String(leadingTrimmed[..<spaceIdx]).lowercased()
+            let searchQuery = String(leadingTrimmed[leadingTrimmed.index(after: spaceIdx)...])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if let rule = enabledRules.first(where: { $0.keyword == prefix }) {
                 let title = searchQuery.isEmpty
@@ -189,7 +195,7 @@ public nonisolated enum LauncherEngine {
                     id: "url-\(detected.url.absoluteString)",
                     kind: .openURL(url: detected.url),
                     title: detected.displayTitle,
-                    subtitle: "用默认浏览器打开 · \(detected.url.absoluteString)",
+                    subtitle: "用默认浏览器打开 · \(detected.url.absoluteString) · ⌘↩ 复制链接",
                     badge: "网址"
                 )
             )
@@ -206,16 +212,15 @@ public nonisolated enum LauncherEngine {
                         copyText: eval.copyText
                     ),
                     title: "= \(eval.formattedResult)",
-                    subtitle: "回车复制：\(eval.copyText)",
+                    subtitle: "↩ 复制结果：\(eval.formattedResult) · ⌘↩ 复制算式：\(eval.copyText)",
                     badge: "计算器"
                 )
             )
         }
 
-        // 3. Exact web search keyword match (without space yet)
+        // 4. Exact web search keyword match (without space yet)
         let lowered = trimmed.lowercased()
-        let exactRule = enabledRules.first(where: { $0.keyword == lowered })
-        if let rule = exactRule {
+        if let rule = enabledRules.first(where: { $0.keyword == lowered }) {
             results.append(
                 SearchResult(
                     id: "web-hint-\(rule.id.uuidString)",
@@ -227,7 +232,7 @@ public nonisolated enum LauncherEngine {
             )
         }
 
-        // 4. App Launcher fuzzy search
+        // 5. App Launcher fuzzy search
         let matchedApps = FuzzyMatcher.search(
             query: trimmed,
             apps: apps,
@@ -249,17 +254,29 @@ public nonisolated enum LauncherEngine {
             )
         }
 
+        // 6. Fallback: when nothing matches, offer direct Google Search in Google Chrome
+        if results.isEmpty, let googleURL = buildGoogleSearchURL(for: trimmed) {
+            results.append(
+                SearchResult(
+                    id: "fallback-google-\(trimmed)",
+                    kind: .fallbackGoogleSearch(query: trimmed, url: googleURL),
+                    title: "在 Google 中搜索 “\(trimmed)”",
+                    subtitle: "使用 Google Chrome 打开 · ⌘↩ 复制搜索链接",
+                    badge: "Google"
+                )
+            )
+        }
+
         return results
     }
 
-    private static func formatNumber(_ value: Double, maxFraction: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = true
-        formatter.minimumFractionDigits = min(2, maxFraction)
-        formatter.maximumFractionDigits = maxFraction
-        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.2f", value)
+    private static func formatNumber(_ value: Double, maxFraction: Int, grouping: Bool) -> String {
+        value.formatted(
+            .number
+                .locale(grouping ? displayLocale : posixLocale)
+                .grouping(grouping ? .automatic : .never)
+                .precision(.fractionLength(min(2, maxFraction)...maxFraction))
+        )
     }
 
     private static func relativeUpdateTime(_ date: Date) -> String {
@@ -270,8 +287,13 @@ public nonisolated enum LauncherEngine {
         if minutes < 60 { return "\(minutes) 分钟前" }
         let hours = minutes / 60
         if hours < 24 { return "\(hours) 小时前" }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd HH:mm"
-        return formatter.string(from: date)
+        return date.formatted(
+            Date.FormatStyle()
+                .locale(posixLocale)
+                .month(.twoDigits)
+                .day(.twoDigits)
+                .hour(.twoDigits(amPM: .omitted))
+                .minute(.twoDigits)
+        )
     }
 }

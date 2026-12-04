@@ -120,16 +120,19 @@ public final class AppSettings {
 
     public var launchAtLogin: Bool {
         didSet {
-            guard launchAtLogin != oldValue else { return }
+            guard launchAtLogin != oldValue, !isSyncingLoginItem else { return }
             updateLoginItem(enabled: launchAtLogin)
         }
     }
+
+    public var settingsRefreshTrigger: Int = 0
 
     public var onHotkeysChanged: (() -> Void)?
     public var onRetentionChanged: ((ClipboardRetention) -> Void)?
     public var onAppearanceChanged: (() -> Void)?
 
     private let defaults = UserDefaults.standard
+    private var isSyncingLoginItem = false
 
     private init() {
         let d = UserDefaults.standard
@@ -194,6 +197,15 @@ public final class AppSettings {
         launcherFontWeight = .light
     }
 
+    public func syncLaunchAtLoginStatus() {
+        let actual = SMAppService.mainApp.status == .enabled
+        if launchAtLogin != actual {
+            isSyncingLoginItem = true
+            launchAtLogin = actual
+            isSyncingLoginItem = false
+        }
+    }
+
     private func updateLoginItem(enabled: Bool) {
         do {
             if enabled {
@@ -202,10 +214,7 @@ public final class AppSettings {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
-            let actual = SMAppService.mainApp.status == .enabled
-            if launchAtLogin != actual {
-                launchAtLogin = actual
-            }
+            syncLaunchAtLoginStatus()
         }
     }
 

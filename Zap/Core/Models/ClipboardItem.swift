@@ -41,28 +41,91 @@ public nonisolated struct ClipboardItem: Identifiable, Hashable, Sendable {
     public let contentHash: String
     public let createdAt: Date
 
-    public var previewLine: String {
+    /// Precomputed display metadata so SwiftUI body never rescans large text blobs.
+    public let previewLine: String
+    public let characterCount: Int
+    public let lineCount: Int
+    public let formattedByteSize: String
+
+    public init(
+        id: Int64,
+        kind: ClipboardItemKind,
+        textContent: String?,
+        imageFileName: String?,
+        thumbnailFileName: String?,
+        imageWidth: Int?,
+        imageHeight: Int?,
+        byteSize: Int,
+        contentHash: String,
+        createdAt: Date
+    ) {
+        self.id = id
+        self.kind = kind
+        self.textContent = textContent
+        self.imageFileName = imageFileName
+        self.thumbnailFileName = thumbnailFileName
+        self.imageWidth = imageWidth
+        self.imageHeight = imageHeight
+        self.byteSize = byteSize
+        self.contentHash = contentHash
+        self.createdAt = createdAt
+        self.formattedByteSize = ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file)
+
         switch kind {
         case .text:
             let raw = textContent ?? ""
-            let collapsed = raw
-                .replacingOccurrences(of: "\r\n", with: " ")
-                .replacingOccurrences(of: "\n", with: " ")
-                .replacingOccurrences(of: "\t", with: " ")
-                .trimmingCharacters(in: .whitespaces)
-            if collapsed.count > 90 {
-                return String(collapsed.prefix(90)) + "…"
-            }
-            return collapsed.isEmpty ? "(空白文本)" : collapsed
+            self.characterCount = raw.count
+            self.lineCount = Self.countLines(in: raw)
+            self.previewLine = Self.makePreviewLine(from: raw)
         case .image:
+            self.characterCount = 0
+            self.lineCount = 0
             if let w = imageWidth, let h = imageHeight {
-                return "图片 \(w) × \(h)"
+                self.previewLine = "图片 \(w) × \(h)"
+            } else {
+                self.previewLine = "图片"
             }
-            return "图片"
         }
     }
 
-    public var formattedByteSize: String {
-        ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file)
+    private static func countLines(in text: String) -> Int {
+        guard !text.isEmpty else { return 0 }
+        var lines = 1
+        for scalar in text.unicodeScalars where scalar == "\n" {
+            lines += 1
+        }
+        return lines
+    }
+
+    private static func makePreviewLine(from raw: String) -> String {
+        // Scan only a small prefix window so huge text entries remain O(1)
+        let window = raw.prefix(400)
+        var result = ""
+        result.reserveCapacity(92)
+        var lastWasSpace = true
+
+        for ch in window {
+            if ch.isNewline || ch == "\t" || ch.isWhitespace {
+                if !lastWasSpace {
+                    result.append(" ")
+                    lastWasSpace = true
+                }
+            } else {
+                result.append(ch)
+                lastWasSpace = false
+            }
+            if result.count >= 91 {
+                break
+            }
+        }
+
+        let trimmed = result.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            return "(空白文本)"
+        }
+        if trimmed.count > 90 {
+            return String(trimmed.prefix(90)) + "…"
+        }
+        return trimmed
     }
 }

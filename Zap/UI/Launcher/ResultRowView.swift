@@ -92,6 +92,17 @@ public struct ResultRowView: View {
         case .webSearch:
             symbolBadge(systemName: "globe", color: .blue, size: size)
 
+        case .fallbackGoogleSearch:
+            if let chromeURL = LauncherViewModel.googleChromeURL() {
+                let requestPx = max(32, ceil(size))
+                Image(nsImage: IconCache.shared.icon(forAppPath: chromeURL.path, size: requestPx))
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: size, height: size)
+            } else {
+                symbolBadge(systemName: "magnifyingglass", color: .blue, size: size)
+            }
+
         case .calculator:
             symbolBadge(systemName: "equal.circle.fill", color: .orange, size: size)
 

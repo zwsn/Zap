@@ -221,12 +221,11 @@ public nonisolated enum MathEvaluator {
         var mutableValue = value
         NSDecimalRound(&rounded, &mutableValue, 8, .plain)
 
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 8
-        return formatter.string(from: rounded as NSDecimalNumber) ?? "\(rounded)"
+        return rounded.formatted(
+            .number
+                .locale(Locale(identifier: "en_US_POSIX"))
+                .grouping(.never)
+                .precision(.fractionLength(0...8))
+        )
     }
 }

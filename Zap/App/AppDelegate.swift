@@ -9,6 +9,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
+        setupMainMenu()
         setupMenuBar()
         setupSettingsCallbacks()
         registerHotkeys()
@@ -19,6 +20,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         ClipboardMonitor.shared.start()
 
         Task {
+            await AppIndexer.shared.setOnAppsDidChange {
+                Task { @MainActor in
+                    IconCache.shared.clear()
+                    PanelCoordinator.shared.launcherViewModel.refreshAppSnapshot()
+                }
+            }
             await AppIndexer.shared.start()
             PanelCoordinator.shared.launcherViewModel.refreshAppSnapshot()
         }
@@ -37,7 +44,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.onRetentionChanged = { retention in
             Task {
                 await ClipboardStore.shared.prune(retention: retention)
-                PanelCoordinator.shared.reloadClipboardIfVisible()
+                await MainActor.run {
+                    ClipboardImageCache.shared.clear()
+                    PanelCoordinator.shared.reloadClipboardIfVisible()
+                }
             }
         }
         settings.onAppearanceChanged = {
@@ -53,6 +63,43 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         HotkeyManager.shared.register(slot: .clipboard, descriptor: settings.clipboardHotkey) {
             PanelCoordinator.shared.toggleClipboard()
         }
+    }
+
+    /// Minimal standard menu bar so Cmd+C/V/X/A/Z, Cmd+W, Cmd+,, Cmd+Q work cleanly in Settings and panels.
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu()
+        let settingsItem = NSMenuItem(title: "偏好设置…", action: #selector(handleOpenSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
+        appMenu.addItem(.separator())
+        let quitItem = NSMenuItem(title: "退出 Zap", action: #selector(handleQuit), keyEquivalent: "q")
+        quitItem.target = self
+        appMenu.addItem(quitItem)
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupMenuBar() {
@@ -136,6 +183,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func handleRescanApps() {
         Task {
             await AppIndexer.shared.refresh()
+            IconCache.shared.clear()
             PanelCoordinator.shared.launcherViewModel.refreshAppSnapshot()
         }
     }
