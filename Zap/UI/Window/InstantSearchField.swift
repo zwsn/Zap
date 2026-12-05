@@ -46,6 +46,7 @@ public struct InstantSearchField: NSViewRepresentable {
     public var placeholder: String
     public var font: NSFont
     public var focusTrigger: Int
+    public var selectAllOnFocus: Bool
     public var onMoveUp: () -> Void
     public var onMoveDown: () -> Void
     public var onSubmit: (_ isCommandPressed: Bool) -> Void
@@ -57,6 +58,7 @@ public struct InstantSearchField: NSViewRepresentable {
         placeholder: String = "",
         font: NSFont = NSFont.systemFont(ofSize: 20, weight: .regular),
         focusTrigger: Int,
+        selectAllOnFocus: Bool = false,
         onMoveUp: @escaping () -> Void,
         onMoveDown: @escaping () -> Void,
         onSubmit: @escaping (_ isCommandPressed: Bool) -> Void,
@@ -67,6 +69,7 @@ public struct InstantSearchField: NSViewRepresentable {
         self.placeholder = placeholder
         self.font = font
         self.focusTrigger = focusTrigger
+        self.selectAllOnFocus = selectAllOnFocus
         self.onMoveUp = onMoveUp
         self.onMoveDown = onMoveDown
         self.onSubmit = onSubmit
@@ -141,11 +144,17 @@ public struct InstantSearchField: NSViewRepresentable {
 
         if context.coordinator.lastFocusTrigger != focusTrigger {
             context.coordinator.lastFocusTrigger = focusTrigger
+            let shouldSelectAll = selectAllOnFocus
             DispatchQueue.main.async {
                 guard let window = nsView.window else { return }
                 window.makeFirstResponder(nsView)
                 if let editor = nsView.currentEditor() as? NSTextView {
-                    editor.selectedRange = NSRange(location: (nsView.stringValue as NSString).length, length: 0)
+                    let length = (nsView.stringValue as NSString).length
+                    if shouldSelectAll && length > 0 {
+                        editor.selectedRange = NSRange(location: 0, length: length)
+                    } else {
+                        editor.selectedRange = NSRange(location: length, length: 0)
+                    }
                     if let asciiID = InputSourceSwitcher.switchToASCII() {
                         editor.inputContext?.selectedKeyboardInputSource = asciiID
                     }

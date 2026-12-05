@@ -62,6 +62,8 @@ public final class AppSettings {
         static let launcherZoomLevel = "zap.settings.launcherZoomLevel"
         static let launcherFontFamily = "zap.settings.launcherFontFamily"
         static let launcherFontWeight = "zap.settings.launcherFontWeight"
+        static let preservePanelStateEnabled = "zap.settings.preservePanelStateEnabled"
+        static let preservePanelStateDuration = "zap.settings.preservePanelStateDuration"
     }
 
     public var launcherHotkey: HotkeyDescriptor {
@@ -118,6 +120,25 @@ public final class AppSettings {
         }
     }
 
+    /// Whether reopening a panel within `preservePanelStateDuration` seconds restores its previous query & results.
+    public var preservePanelStateEnabled: Bool {
+        didSet {
+            defaults.set(preservePanelStateEnabled, forKey: Keys.preservePanelStateEnabled)
+        }
+    }
+
+    /// Retention window in seconds (1...60, default 5s) for preserving panel state after hiding.
+    public var preservePanelStateDuration: Double {
+        didSet {
+            let clamped = round(min(max(preservePanelStateDuration, 1.0), 60.0))
+            if clamped != preservePanelStateDuration {
+                preservePanelStateDuration = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.preservePanelStateDuration)
+        }
+    }
+
     public var launchAtLogin: Bool {
         didSet {
             guard launchAtLogin != oldValue, !isSyncingLoginItem else { return }
@@ -150,6 +171,9 @@ public final class AppSettings {
         self.launcherFontFamily = d.string(forKey: Keys.launcherFontFamily) ?? ""
         self.launcherFontWeight = Self.load(LauncherFontWeight.self, forKey: Keys.launcherFontWeight, from: d)
             ?? .light
+        self.preservePanelStateEnabled = d.object(forKey: Keys.preservePanelStateEnabled) as? Bool ?? true
+        let storedPreserveDuration = d.object(forKey: Keys.preservePanelStateDuration) as? Double ?? 5.0
+        self.preservePanelStateDuration = round(min(max(storedPreserveDuration, 1.0), 60.0))
         self.launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 

@@ -39,6 +39,7 @@ If you love **Alfred**'s minimalist speed and focused workflow, but don't want t
 | Smart Schemeless URL Detection (`github.com`, `localhost:3000`) | ✅ | ❌ | ✅ |
 | Real-Time USD / USDT ↔ CNY Currency Converter | ✅ | ❌ | Workflow |
 | Auto-Switch to English Input on Summon (incl. Rime / Squirrel) | ✅ | ❌ | ❌ |
+| Recent Session Memory (Keep Last Query Within Configurable Timeout) | ✅ | ✅ | ✅ |
 | Scalable Alfred-Style UI, Custom Font & Weight | ✅ | ❌ | ✅ |
 | Zero Third-Party Dependencies / 100% Native Swift | ✅ | Closed Source | Closed Source |
 
@@ -55,6 +56,7 @@ Fuzzy search across `/Applications`, `/System/Applications`, `~/Applications`, a
 
 - **`↩`** — Launch the selected application
 - **`⌘↩`** — Reveal the application in Finder
+- **Recent Session Memory**: Enabled by default (`5s`, configurable `1–60s` in Preferences) — reopening the launcher or clipboard panel shortly after hiding restores your previous query and results with text auto-selected so you can either overwrite immediately or continue editing.
 - Automatically resets to **English / ASCII input mode** every time the panel opens (compatible with both macOS built-in input sources and bilingual IMEs like Rime / Squirrel), while letting you manually switch back to Chinese after opening.
 
 ---
@@ -111,7 +113,7 @@ Type `usd 10000` or `usdt 500` to view real-time exchange rates with simultaneou
 ---
 
 ### ⚙️ Clean Native Preferences & Built-in Update Checker
-Customize global hotkeys (with conflict detection), launcher zoom scale (`0.70×` – `1.50×`), font family & weight with live preview, clipboard retention, custom web search engines, launch at login, and automatic **GitHub Release update checking**.
+Customize global hotkeys (with conflict detection), recent session memory timeout (`1–60s`, default `5s`), launcher zoom scale (`0.70×` – `1.50×`), font family & weight with live preview, clipboard retention, custom web search engines, launch at login, and automatic **GitHub Release update checking**.
 
 <p align="center">
   <img src="docs/screenshots/settings-general.png" width="48%" alt="General & Hotkeys Settings" />

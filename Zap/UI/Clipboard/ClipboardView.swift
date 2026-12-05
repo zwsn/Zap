@@ -53,6 +53,7 @@ public struct ClipboardView: View {
                 placeholder: "搜索剪切板历史记录…",
                 font: NSFont.systemFont(ofSize: 15, weight: .regular),
                 focusTrigger: viewModel.focusTrigger,
+                selectAllOnFocus: viewModel.selectAllOnFocus,
                 onMoveUp: { viewModel.moveSelectionUp() },
                 onMoveDown: { viewModel.moveSelectionDown() },
                 onSubmit: { _ in viewModel.copySelected() },
