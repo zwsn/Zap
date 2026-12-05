@@ -17,6 +17,11 @@ if [[ -f "${GIT_DIR}/MERGE_HEAD" || -f "${GIT_DIR}/REBASE_HEAD" || -f "${GIT_DIR
     exit 0
 fi
 
+# Friendly reminder when app code changes without updating README.md
+if git diff --cached --name-only | grep -q '^Zap/' && ! git diff --cached --name-only | grep -qx 'README.md'; then
+    echo "[pre-commit] Reminder: Remember to update README.md if this change affects documented features, shortcuts, or settings."
+fi
+
 # Skip if MARKETING_VERSION was already modified manually in the staged diff
 if git diff --cached -- "${PROJ_REL}" | grep -q '^[+].*"MARKETING_VERSION":'; then
     echo "[pre-commit] MARKETING_VERSION already updated manually; skipping auto-bump."

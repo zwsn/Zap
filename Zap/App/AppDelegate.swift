@@ -5,6 +5,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var launcherMenuItem: NSMenuItem?
     private var clipboardMenuItem: NSMenuItem?
+    private var updateMenuItem: NSMenuItem?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -18,6 +19,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             PanelCoordinator.shared.reloadClipboardIfVisible()
         }
         ClipboardMonitor.shared.start()
+
+        UpdateChecker.shared.onStatusChanged = { [weak self] in
+            self?.updateCheckForUpdatesMenuItem()
+        }
+        UpdateChecker.shared.scheduleBackgroundCheckIfNeeded()
 
         Task {
             await AppIndexer.shared.setOnAppsDidChange {
@@ -151,6 +157,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let updateItem = NSMenuItem(
+            title: "检查更新…",
+            action: #selector(handleCheckForUpdates),
+            keyEquivalent: ""
+        )
+        updateItem.target = self
+        menu.addItem(updateItem)
+        updateMenuItem = updateItem
+
         menu.addItem(.separator())
 
         let quit = NSMenuItem(
@@ -170,6 +185,33 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = AppSettings.shared
         launcherMenuItem?.title = "打开启动器   (\(settings.launcherHotkey.displayString))"
         clipboardMenuItem?.title = "打开剪切板历史   (\(settings.clipboardHotkey.displayString))"
+        updateCheckForUpdatesMenuItem()
+    }
+
+    private func updateCheckForUpdatesMenuItem() {
+        if let release = UpdateChecker.shared.availableRelease {
+            updateMenuItem?.title = "发现新版本 v\(release.version) — 前往下载…"
+        } else {
+            updateMenuItem?.title = "检查更新…   (v\(UpdateChecker.shared.currentVersion))"
+        }
+    }
+
+    @objc private func handleCheckForUpdates() {
+        if UpdateChecker.shared.availableRelease != nil {
+            UpdateChecker.shared.openReleasePage()
+            return
+        }
+        Task {
+            await UpdateChecker.shared.checkForUpdates(manual: true)
+            switch UpdateChecker.shared.status {
+            case .available:
+                PanelCoordinator.shared.showSettings()
+            case .upToDate, .failed:
+                PanelCoordinator.shared.showSettings()
+            default:
+                break
+            }
+        }
     }
 
     @objc private func handleOpenLauncher() {

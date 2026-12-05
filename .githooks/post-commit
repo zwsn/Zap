@@ -3,11 +3,6 @@ set -euo pipefail
 
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin:${PATH:-}"
 
-if [[ "${SKIP_RELEASE_DMG:-0}" == "1" ]]; then
-    echo "[post-commit] SKIP_RELEASE_DMG=1 set; skipping DMG packaging."
-    exit 0
-fi
-
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 GIT_DIR="$(git rev-parse --git-dir)"
 
@@ -16,5 +11,25 @@ if [[ -d "${GIT_DIR}/rebase-merge" || -d "${GIT_DIR}/rebase-apply" || -f "${GIT_
     exit 0
 fi
 
-echo "[post-commit] Building Release DMG..."
-"${REPO_ROOT}/scripts/build_release_dmg.sh"
+if [[ "${SKIP_RELEASE_DMG:-0}" != "1" ]]; then
+    echo "[post-commit] Building Release DMG..."
+    "${REPO_ROOT}/scripts/build_release_dmg.sh"
+
+    if [[ "${SKIP_GITHUB_RELEASE:-0}" != "1" ]]; then
+        echo "[post-commit] Publishing GitHub Release..."
+        "${REPO_ROOT}/scripts/publish_github_release.sh" || echo "[post-commit] Warning: GitHub release failed (commit succeeded locally)." >&2
+    else
+        echo "[post-commit] SKIP_GITHUB_RELEASE=1 set; skipping GitHub release."
+    fi
+else
+    echo "[post-commit] SKIP_RELEASE_DMG=1 set; skipping DMG packaging and GitHub release."
+fi
+
+# Best-effort sync to LAN NAS origin when reachable
+if [[ "${SKIP_NAS_PUSH:-0}" != "1" ]] && git -C "${REPO_ROOT}" remote get-url origin >/dev/null 2>&1; then
+    if nc -z -G 2 NaChoNAS.local 2222 >/dev/null 2>&1; then
+        BRANCH="$(git -C "${REPO_ROOT}" rev-parse --abbrev-ref HEAD)"
+        echo "[post-commit] Syncing ${BRANCH} to LAN NAS (origin)..."
+        git -C "${REPO_ROOT}" push origin "${BRANCH}" --tags || echo "[post-commit] Warning: NAS push failed." >&2
+    fi
+fi
