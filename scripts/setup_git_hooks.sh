@@ -9,6 +9,7 @@ chmod +x \
     "${PROJECT_ROOT}/.githooks/post-commit" \
     "${PROJECT_ROOT}/scripts/bump_version.sh" \
     "${PROJECT_ROOT}/scripts/build_release_dmg.sh" \
+    "${PROJECT_ROOT}/scripts/publish_github_release.sh" \
     "${PROJECT_ROOT}/scripts/setup_git_hooks.sh"
 
 git -C "${PROJECT_ROOT}" config core.hooksPath .githooks

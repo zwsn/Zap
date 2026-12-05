@@ -326,6 +326,18 @@ final class ZapCoreTests: XCTestCase {
         panel.resetInputSession()
     }
 
+    // MARK: - UpdateChecker
+
+    func testUpdateCheckerVersionComparison() {
+        XCTAssertTrue(UpdateChecker.isNewerVersion("1.5", than: "1.4"))
+        XCTAssertTrue(UpdateChecker.isNewerVersion("v1.10", than: "1.9"))
+        XCTAssertTrue(UpdateChecker.isNewerVersion("V2.0", than: "1.99"))
+        XCTAssertTrue(UpdateChecker.isNewerVersion("1.4.1", than: "1.4"))
+        XCTAssertFalse(UpdateChecker.isNewerVersion("1.4", than: "1.4"))
+        XCTAssertFalse(UpdateChecker.isNewerVersion("v1.4.0", than: "1.4"))
+        XCTAssertFalse(UpdateChecker.isNewerVersion("1.3", than: "1.4"))
+    }
+
     private func makeOneByOnePNG() -> Data {
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,

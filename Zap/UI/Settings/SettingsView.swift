@@ -35,6 +35,7 @@ public struct SettingsView: View {
 private struct GeneralSettingsTab: View {
     @Bindable var settings: AppSettings
     @Bindable private var hotkeyManager = HotkeyManager.shared
+    @Bindable private var updateChecker = UpdateChecker.shared
     @State private var isRefreshingApps = false
     @State private var appCount: Int = 0
 
@@ -90,6 +91,33 @@ private struct GeneralSettingsTab: View {
                 }
             }
 
+            Section("版本与更新") {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("当前版本：Zap v\(updateChecker.currentVersion)")
+                            .font(.system(size: 13, weight: .medium))
+                        updateStatusLabel
+                            .font(.system(size: 11.5))
+                    }
+
+                    Spacer()
+
+                    if updateChecker.availableRelease != nil {
+                        Button("前往 GitHub 下载") {
+                            updateChecker.openReleasePage()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+
+                    Button(updateChecker.status == .checking ? "检查中…" : "检查更新") {
+                        Task {
+                            await updateChecker.checkForUpdates(manual: true)
+                        }
+                    }
+                    .disabled(updateChecker.status == .checking)
+                }
+            }
+
             Section("功能快捷语法说明") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("• App 启动：输入首字母或拼音，↩ 启动，⌘↩ 在访达中显示")
@@ -115,6 +143,27 @@ private struct GeneralSettingsTab: View {
         settings.syncLaunchAtLoginStatus()
         let snap = await AppIndexer.shared.snapshot()
         appCount = snap.apps.count
+    }
+
+    @ViewBuilder
+    private var updateStatusLabel: some View {
+        switch updateChecker.status {
+        case .idle:
+            Text("启动时自动检测 GitHub Release 更新")
+                .foregroundStyle(.secondary)
+        case .checking:
+            Text("正在连接 GitHub 检查最新版本…")
+                .foregroundStyle(.secondary)
+        case .upToDate:
+            Text("当前已是最新版本")
+                .foregroundStyle(.green)
+        case .available(let release):
+            Text("发现新版本 v\(release.version)，点击前往 GitHub Release 下载")
+                .foregroundStyle(.orange)
+        case .failed(let message):
+            Text(message)
+                .foregroundStyle(.red)
+        }
     }
 }
 
