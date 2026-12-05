@@ -37,24 +37,56 @@ public final class ClipboardViewModel {
     public var isLoadingMore: Bool = false
     public var selectedIndex: Int = 0
     public var focusTrigger: Int = 0
+    public var selectAllOnFocus: Bool = false
     public var visibilityPhase: PanelVisibilityPhase = .hidden
 
     public var onDismiss: ((PanelDismissReason) -> Void)?
 
     private var fetchTask: Task<Void, Never>?
     private var loadMoreTask: Task<Void, Never>?
+    private var lastHiddenAt: Date?
 
     public var selectedItem: ClipboardItem? {
         guard items.indices.contains(selectedIndex) else { return nil }
         return items[selectedIndex]
     }
 
-    public func prepareForDisplay() {
-        searchQuery = ""
-        filter = .all
-        selectedIndex = 0
-        focusTrigger += 1
-        reloadItems()
+    public func markHidden(at date: Date = Date()) {
+        lastHiddenAt = date
+    }
+
+    public func shouldPreserveState(
+        at now: Date,
+        enabled: Bool,
+        duration: TimeInterval
+    ) -> Bool {
+        guard enabled, let hiddenAt = lastHiddenAt else { return false }
+        let hasState = !searchQuery.isEmpty || filter != .all || selectedIndex > 0
+        guard hasState else { return false }
+        let elapsed = now.timeIntervalSince(hiddenAt)
+        return elapsed >= 0 && elapsed <= duration
+    }
+
+    public func prepareForDisplay(
+        now: Date = Date(),
+        preserveEnabled: Bool? = nil,
+        preserveDuration: TimeInterval? = nil
+    ) {
+        let enabled = preserveEnabled ?? AppSettings.shared.preservePanelStateEnabled
+        let duration = preserveDuration ?? AppSettings.shared.preservePanelStateDuration
+
+        if shouldPreserveState(at: now, enabled: enabled, duration: duration) {
+            selectAllOnFocus = !searchQuery.isEmpty
+            focusTrigger += 1
+            reloadItems()
+        } else {
+            selectAllOnFocus = false
+            searchQuery = ""
+            filter = .all
+            selectedIndex = 0
+            focusTrigger += 1
+            reloadItems()
+        }
     }
 
     public func reloadItems() {

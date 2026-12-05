@@ -338,6 +338,65 @@ final class ZapCoreTests: XCTestCase {
         XCTAssertFalse(UpdateChecker.isNewerVersion("1.3", than: "1.4"))
     }
 
+    // MARK: - Panel Recent Session Memory
+
+    func testLauncherViewModelPreservesQueryWithinTimeoutAndClearsAfter() {
+        let vm = LauncherViewModel()
+        vm.query = "12 * 34"
+        XCTAssertFalse(vm.results.isEmpty)
+
+        let hideTime = Date(timeIntervalSince1970: 1_000)
+        vm.markHidden(at: hideTime)
+
+        // Within 5s window -> preserved & auto-selected
+        vm.prepareForDisplay(now: hideTime.addingTimeInterval(3.0), preserveEnabled: true, preserveDuration: 5.0)
+        XCTAssertEqual(vm.query, "12 * 34")
+        XCTAssertFalse(vm.results.isEmpty)
+        XCTAssertTrue(vm.selectAllOnFocus)
+
+        // Disabled -> cleared immediately even within 1s
+        vm.markHidden(at: hideTime)
+        vm.prepareForDisplay(now: hideTime.addingTimeInterval(1.0), preserveEnabled: false, preserveDuration: 5.0)
+        XCTAssertEqual(vm.query, "")
+        XCTAssertTrue(vm.results.isEmpty)
+        XCTAssertFalse(vm.selectAllOnFocus)
+
+        // Custom 15s window -> 10s preserved, 16s cleared
+        vm.query = "100 + 50"
+        vm.markHidden(at: hideTime)
+        vm.prepareForDisplay(now: hideTime.addingTimeInterval(10.0), preserveEnabled: true, preserveDuration: 15.0)
+        XCTAssertEqual(vm.query, "100 + 50")
+        XCTAssertTrue(vm.selectAllOnFocus)
+
+        vm.markHidden(at: hideTime)
+        vm.prepareForDisplay(now: hideTime.addingTimeInterval(16.0), preserveEnabled: true, preserveDuration: 15.0)
+        XCTAssertEqual(vm.query, "")
+        XCTAssertTrue(vm.results.isEmpty)
+        XCTAssertFalse(vm.selectAllOnFocus)
+    }
+
+    func testClipboardViewModelPreservesFilterAndQueryWithinTimeout() {
+        let vm = ClipboardViewModel()
+        vm.searchQuery = "docker"
+        vm.filter = .text
+
+        let hideTime = Date(timeIntervalSince1970: 2_000)
+        vm.markHidden(at: hideTime)
+
+        // Within 5s -> preserved
+        vm.prepareForDisplay(now: hideTime.addingTimeInterval(4.5), preserveEnabled: true, preserveDuration: 5.0)
+        XCTAssertEqual(vm.searchQuery, "docker")
+        XCTAssertEqual(vm.filter, .text)
+        XCTAssertTrue(vm.selectAllOnFocus)
+
+        // Past 5s -> reset
+        vm.markHidden(at: hideTime)
+        vm.prepareForDisplay(now: hideTime.addingTimeInterval(5.5), preserveEnabled: true, preserveDuration: 5.0)
+        XCTAssertEqual(vm.searchQuery, "")
+        XCTAssertEqual(vm.filter, .all)
+        XCTAssertFalse(vm.selectAllOnFocus)
+    }
+
     private func makeOneByOnePNG() -> Data {
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,

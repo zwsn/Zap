@@ -14,6 +14,7 @@ public final class LauncherViewModel {
     public var results: [SearchResult] = []
     public var selectedIndex: Int = 0
     public var focusTrigger: Int = 0
+    public var selectAllOnFocus: Bool = false
     public var visibilityPhase: PanelVisibilityPhase = .hidden
     public var maxListHeight: CGFloat = 520
 
@@ -22,6 +23,7 @@ public final class LauncherViewModel {
     private var cachedApps: [AppItem] = []
     private var cachedLaunchCounts: [String: Int] = [:]
     private var currencyFetchTask: Task<Void, Never>?
+    private var lastHiddenAt: Date?
 
     // Base geometry at zoomLevel == 1.0 (compact width, bold Alfred-style height & typography)
     public static let baseWidth: CGFloat = 560
@@ -61,17 +63,49 @@ public final class LauncherViewModel {
         return nil
     }
 
-    public func prepareForDisplay() {
-        query = ""
-        results = []
-        selectedIndex = 0
-        focusTrigger += 1
+    public func markHidden(at date: Date = Date()) {
+        lastHiddenAt = date
+    }
+
+    public func shouldPreserveState(
+        at now: Date,
+        enabled: Bool,
+        duration: TimeInterval
+    ) -> Bool {
+        guard enabled, !query.isEmpty, let hiddenAt = lastHiddenAt else { return false }
+        let elapsed = now.timeIntervalSince(hiddenAt)
+        return elapsed >= 0 && elapsed <= duration
+    }
+
+    public func prepareForDisplay(
+        now: Date = Date(),
+        preserveEnabled: Bool? = nil,
+        preserveDuration: TimeInterval? = nil
+    ) {
+        let enabled = preserveEnabled ?? AppSettings.shared.preservePanelStateEnabled
+        let duration = preserveDuration ?? AppSettings.shared.preservePanelStateDuration
+
+        if shouldPreserveState(at: now, enabled: enabled, duration: duration) {
+            selectAllOnFocus = true
+            focusTrigger += 1
+            if results.isEmpty {
+                recomputeResults()
+            } else if selectedIndex >= results.count {
+                selectedIndex = max(0, results.count - 1)
+            }
+        } else {
+            selectAllOnFocus = false
+            query = ""
+            results = []
+            selectedIndex = 0
+            focusTrigger += 1
+        }
 
         Task {
             let snap = await AppIndexer.shared.snapshot()
             self.cachedApps = snap.apps
             self.cachedLaunchCounts = snap.launchCounts
-            if !self.query.isEmpty {
+            if !self.query.isEmpty && self.results.isEmpty {
                 self.recomputeResults()
             }
         }

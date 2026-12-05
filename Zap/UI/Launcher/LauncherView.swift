@@ -31,6 +31,7 @@ public struct LauncherView: View {
                             placeholder: "",
                             font: settings.launcherNSFont(size: LauncherViewModel.baseSearchFontSize * zoom),
                             focusTrigger: viewModel.focusTrigger,
+                            selectAllOnFocus: viewModel.selectAllOnFocus,
                             onMoveUp: { viewModel.moveSelectionUp() },
                             onMoveDown: { viewModel.moveSelectionDown() },
                             onSubmit: { isCmd in viewModel.executeSelected(isCommandPressed: isCmd) },

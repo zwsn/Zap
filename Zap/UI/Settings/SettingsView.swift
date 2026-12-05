@@ -41,8 +41,25 @@ private struct GeneralSettingsTab: View {
 
     var body: some View {
         Form {
-            Section("启动行为") {
+            Section("启动与面板行为") {
                 Toggle("开机自动启动 Zap", isOn: $settings.launchAtLogin)
+
+                Toggle("隐藏后短时间内保留上次输入内容", isOn: $settings.preservePanelStateEnabled)
+
+                if settings.preservePanelStateEnabled {
+                    HStack(spacing: 12) {
+                        Text("保留时长")
+                        Slider(value: $settings.preservePanelStateDuration, in: 1...60, step: 1)
+                        Text("\(Int(settings.preservePanelStateDuration)) 秒")
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 46, alignment: .trailing)
+                    }
+
+                    Text("面板隐藏后在设定时间内再次呼出，将保留上次的输入与结果（文字自动全选，直接输入即可覆盖）。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section("全局快捷键") {

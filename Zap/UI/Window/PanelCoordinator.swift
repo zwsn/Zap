@@ -69,6 +69,7 @@ public final class PanelCoordinator {
 
         launcherToken += 1
         let token = launcherToken
+        launcherViewModel.markHidden()
 
         if immediate {
             launcherViewModel.visibilityPhase = .hidden
@@ -193,6 +194,7 @@ public final class PanelCoordinator {
 
         clipboardToken += 1
         let token = clipboardToken
+        clipboardViewModel.markHidden()
 
         if immediate {
             clipboardViewModel.visibilityPhase = .hidden
