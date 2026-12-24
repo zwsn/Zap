@@ -20,14 +20,14 @@ public final class ClipboardViewModel {
     public var searchQuery: String = "" {
         didSet {
             guard searchQuery != oldValue else { return }
-            scheduleReload(debounced: !searchQuery.isEmpty)
+            scheduleReload(debounced: !searchQuery.isEmpty, resetSelection: true)
         }
     }
 
     public var filter: ClipboardFilter = .all {
         didSet {
             guard filter != oldValue else { return }
-            scheduleReload(debounced: false)
+            scheduleReload(debounced: false, resetSelection: true)
         }
     }
 
@@ -90,10 +90,10 @@ public final class ClipboardViewModel {
     }
 
     public func reloadItems() {
-        scheduleReload(debounced: false)
+        scheduleReload(debounced: false, resetSelection: false)
     }
 
-    private func scheduleReload(debounced: Bool) {
+    private func scheduleReload(debounced: Bool, resetSelection: Bool = false) {
         fetchTask?.cancel()
         loadMoreTask?.cancel()
         isLoadingMore = false
@@ -115,7 +115,9 @@ public final class ClipboardViewModel {
             self.items = page.items
             self.totalMatchingCount = page.totalMatchingCount
             self.hasMore = page.hasMore
-            if self.selectedIndex >= page.items.count {
+            if resetSelection {
+                self.selectedIndex = 0
+            } else if self.selectedIndex >= page.items.count {
                 self.selectedIndex = max(0, page.items.count - 1)
             }
         }

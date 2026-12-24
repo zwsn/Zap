@@ -62,7 +62,7 @@ Fuzzy search across `/Applications`, `/System/Applications`, `~/Applications`, a
 ---
 
 ### 📋 Clipboard History (Text & Images)
-A full-featured, local-first clipboard manager backed by **SQLite (WAL mode)** with SHA-256 deduplication, async thumbnail & full-resolution image preview, real-time debounced search, pagination, and automatic exclusion of password managers and Finder file copies.
+A full-featured, local-first clipboard manager backed by **SQLite (WAL mode)** with SHA-256 deduplication, async thumbnail & full-resolution image preview, relevance-ranked real-time debounced search (prioritizing exact, prefix, and word-boundary matches over mid-string matches), pagination, and automatic exclusion of password managers and Finder file copies.
 
 <p align="center">
   <img src="docs/screenshots/clipboard-history.png" width="760" alt="Zap Clipboard History" />

@@ -275,7 +275,9 @@ public actor ClipboardStore {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var conditions: [String] = []
-        var bindStrings: [String] = []
+        var whereBindStrings: [String] = []
+        var orderBindStrings: [String] = []
+        var orderByClause = "ORDER BY created_at DESC"
 
         switch filter {
         case .all:
@@ -298,7 +300,40 @@ public actor ClipboardStore {
                 .replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "%", with: "\\%")
                 .replacingOccurrences(of: "_", with: "\\_")
-            bindStrings.append("%\(escaped)%")
+            whereBindStrings.append("%\(escaped)%")
+
+            orderByClause = """
+            ORDER BY
+                CASE
+                    WHEN kind = 'text' AND lower(trim(text_content, char(9, 10, 13, 32))) = ? THEN 0
+                    WHEN kind = 'text' AND trim(text_content, char(9, 10, 13, 32)) LIKE ? ESCAPE '\\' THEN 1
+                    WHEN kind = 'image' THEN 2
+                    WHEN kind = 'text' AND (
+                        text_content LIKE ? ESCAPE '\\'
+                        OR text_content LIKE ? ESCAPE '\\'
+                        OR text_content LIKE ? ESCAPE '\\'
+                        OR text_content LIKE ? ESCAPE '\\'
+                        OR text_content LIKE ? ESCAPE '\\'
+                        OR text_content LIKE ? ESCAPE '\\'
+                        OR text_content LIKE ? ESCAPE '\\'
+                        OR text_content LIKE ? ESCAPE '\\'
+                    ) THEN 2
+                    ELSE 3
+                END ASC,
+                created_at DESC
+            """
+            orderBindStrings = [
+                lowered,
+                "\(escaped)%",
+                "% \(escaped)%",
+                "%\n\(escaped)%",
+                "%\t\(escaped)%",
+                "%/\(escaped)%",
+                "%-\(escaped)%",
+                "%\\_\(escaped)%",
+                "%.\(escaped)%",
+                "%:\(escaped)%"
+            ]
         }
 
         let whereClause = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
@@ -309,7 +344,7 @@ public actor ClipboardStore {
         var countStmt: OpaquePointer?
         if sqlite3_prepare_v2(db, countSQL, -1, &countStmt, nil) == SQLITE_OK {
             var idx: Int32 = 1
-            for str in bindStrings {
+            for str in whereBindStrings {
                 sqlite3_bind_text(countStmt, idx, str, -1, SQLITE_TRANSIENT)
                 idx += 1
             }
@@ -324,7 +359,7 @@ public actor ClipboardStore {
         SELECT id, kind, text_content, image_file, thumb_file, image_width, image_height, byte_size, content_hash, created_at
         FROM clipboard_items
         \(whereClause)
-        ORDER BY created_at DESC
+        \(orderByClause)
         LIMIT ? OFFSET ?;
         """
 
@@ -336,7 +371,11 @@ public actor ClipboardStore {
         }
 
         var bindIdx: Int32 = 1
-        for str in bindStrings {
+        for str in whereBindStrings {
+            sqlite3_bind_text(stmt, bindIdx, str, -1, SQLITE_TRANSIENT)
+            bindIdx += 1
+        }
+        for str in orderBindStrings {
             sqlite3_bind_text(stmt, bindIdx, str, -1, SQLITE_TRANSIENT)
             bindIdx += 1
         }

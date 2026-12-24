@@ -292,6 +292,75 @@ final class ZapCoreTests: XCTestCase {
         XCTAssertFalse(oversizedSaved)
     }
 
+    func testClipboardStoreSearchRanksExactPrefixBoundaryBeforeMiddle() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZapTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ClipboardStore(directoryURL: tempDir)
+        let entriesInOrder = [
+            "ABC",              // Tier 0 (older)
+            "  abc\n",          // Tier 0 (newer)
+            "ABC_older",        // Tier 1 (older)
+            "ABC_newer",        // Tier 1 (newer)
+            "foo_ABC_bar",      // Tier 2 (older)
+            "hello ABC world",  // Tier 2 (newer)
+            "xxABCyy"           // Tier 3 (newest)
+        ]
+
+        for entry in entriesInOrder {
+            let saved = await store.saveText(entry)
+            XCTAssertTrue(saved)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        let expectedRanked = [
+            "  abc\n",
+            "ABC",
+            "ABC_newer",
+            "ABC_older",
+            "hello ABC world",
+            "foo_ABC_bar",
+            "xxABCyy"
+        ]
+
+        let ranked = await store.fetchItems(query: "ABC").compactMap(\.textContent)
+        XCTAssertEqual(ranked, expectedRanked)
+
+        // Verify pagination preserves exact ranked order across pages
+        let page1 = await store.fetchPage(query: "ABC", limit: 3, offset: 0)
+        let page2 = await store.fetchPage(query: "ABC", limit: 3, offset: 3)
+        let page3 = await store.fetchPage(query: "ABC", limit: 3, offset: 6)
+        XCTAssertEqual(page1.totalMatchingCount, 7)
+        XCTAssertEqual(page2.totalMatchingCount, 7)
+        XCTAssertEqual(page3.totalMatchingCount, 7)
+        XCTAssertTrue(page1.hasMore)
+        XCTAssertTrue(page2.hasMore)
+        XCTAssertFalse(page3.hasMore)
+        let combined = (page1.items + page2.items + page3.items).compactMap(\.textContent)
+        XCTAssertEqual(combined, expectedRanked)
+
+        // Empty query keeps pure reverse-chronological order
+        let unsearched = await store.fetchItems(query: "").compactMap(\.textContent)
+        XCTAssertEqual(unsearched.first, "xxABCyy")
+        XCTAssertEqual(unsearched.last, "ABC")
+
+        // Literal LIKE wildcard characters rank exact > prefix > middle correctly
+        let wildcardEntries = [
+            "100%_",
+            "100%_extra",
+            "foo100%_bar"
+        ]
+        for entry in wildcardEntries {
+            let saved = await store.saveText(entry)
+            XCTAssertTrue(saved)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let wildcardRanked = await store.fetchItems(query: "100%_").compactMap(\.textContent)
+        XCTAssertEqual(wildcardRanked, ["100%_", "100%_extra", "foo100%_bar"])
+    }
+
     // MARK: - InputSourceSwitcher & FloatingPanel Input Session
 
     func testInputSourceSwitcherHandlesEnabledOrIMEOnlyEnvironment() {
