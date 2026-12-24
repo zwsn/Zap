@@ -3,17 +3,40 @@ set -euo pipefail
 
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin:${PATH:-}"
 
-if [[ "${SKIP_AUTO_BUMP:-0}" == "1" ]]; then
-    echo "[pre-commit] SKIP_AUTO_BUMP=1 set; skipping version bump."
-    exit 0
-fi
-
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 GIT_DIR="$(git rev-parse --git-dir)"
 PROJ_REL="Zap.xcodeproj/project.xcproj"
 
 # Skip during merge / rebase / cherry-pick
 if [[ -f "${GIT_DIR}/MERGE_HEAD" || -f "${GIT_DIR}/REBASE_HEAD" || -f "${GIT_DIR}/CHERRY_PICK_HEAD" || -d "${GIT_DIR}/rebase-merge" || -d "${GIT_DIR}/rebase-apply" ]]; then
+    exit 0
+fi
+
+# Privacy guard on staged additions (bypass with SKIP_PRIVACY_CHECK=1)
+if [[ "${SKIP_PRIVACY_CHECK:-0}" != "1" ]]; then
+    ADDED_LINES="$(git diff --cached -U0 -- . ':!.githooks/pre-commit' | grep -E '^\+[^+]' || true)"
+    if [[ -n "${ADDED_LINES}" ]]; then
+        PRIVACY_PATTERNS=(
+            'ssh://[^[:space:]]*\.local'
+            '/Users/[A-Za-z0-9._-]+/'
+            '[A-Za-z0-9._%+-]+@(icloud|qq|163|126|gmail)\.com'
+            'gh[pou]_[A-Za-z0-9]{20,}'
+            'github_pat_[A-Za-z0-9_]{20,}'
+            '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+        )
+        for PATTERN in "${PRIVACY_PATTERNS[@]}"; do
+            if MATCH="$(printf '%s\n' "${ADDED_LINES}" | grep -E "${PATTERN}" | head -n 3)"; then
+                echo "[pre-commit] Error: Potential private/sensitive info detected in staged additions (pattern: ${PATTERN}):" >&2
+                printf '%s\n' "${MATCH}" >&2
+                echo "[pre-commit] Remove it or set SKIP_PRIVACY_CHECK=1 if intentional." >&2
+                exit 1
+            fi
+        done
+    fi
+fi
+
+if [[ "${SKIP_AUTO_BUMP:-0}" == "1" ]]; then
+    echo "[pre-commit] SKIP_AUTO_BUMP=1 set; skipping version bump."
     exit 0
 fi
 

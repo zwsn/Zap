@@ -25,11 +25,56 @@ else
     echo "[post-commit] SKIP_RELEASE_DMG=1 set; skipping DMG packaging and GitHub release."
 fi
 
-# Best-effort sync to origin when reachable
-if [[ "${SKIP_NAS_PUSH:-0}" != "1" ]] && git -C "${REPO_ROOT}" remote get-url origin >/dev/null 2>&1; then
-    if nc -z -G 2 origin-host 22 >/dev/null 2>&1; then
-        BRANCH="$(git -C "${REPO_ROOT}" rev-parse --abbrev-ref HEAD)"
-        echo "[post-commit] Syncing ${BRANCH} to origin..."
-        git -C "${REPO_ROOT}" push origin "${BRANCH}" --tags || echo "[post-commit] Warning: NAS push failed." >&2
+# Best-effort sync to an optional separate `origin` remote when reachable
+if [[ "${SKIP_ORIGIN_PUSH:-0}" != "1" && "${SKIP_NAS_PUSH:-0}" != "1" ]] \
+    && ORIGIN_URL="$(git -C "${REPO_ROOT}" remote get-url origin 2>/dev/null)"; then
+    GITHUB_URL="$(git -C "${REPO_ROOT}" remote get-url github 2>/dev/null || true)"
+    if [[ -n "${ORIGIN_URL}" && "${ORIGIN_URL}" != "${GITHUB_URL}" ]]; then
+        PARSED="$(printf '%s' "${ORIGIN_URL}" | awk '
+            /^ssh:\/\// {
+                rest = substr($0, 7)
+                sub(/\/.*/, "", rest)
+                sub(/^.*@/, "", rest)
+                if (index(rest, ":") > 0) {
+                    split(rest, parts, ":")
+                    print parts[1], parts[2]
+                } else {
+                    print rest, 22
+                }
+                next
+            }
+            /^https:\/\// {
+                rest = substr($0, 9)
+                sub(/\/.*/, "", rest)
+                sub(/^.*@/, "", rest)
+                if (index(rest, ":") > 0) {
+                    split(rest, parts, ":")
+                    print parts[1], parts[2]
+                } else {
+                    print rest, 443
+                }
+                next
+            }
+            /^http:\/\// {
+                rest = substr($0, 8)
+                sub(/\/.*/, "", rest)
+                sub(/^.*@/, "", rest)
+                if (index(rest, ":") > 0) {
+                    split(rest, parts, ":")
+                    print parts[1], parts[2]
+                } else {
+                    print rest, 80
+                }
+                next
+            }
+        ')"
+        if [[ -n "${PARSED}" ]]; then
+            read -r ORIGIN_HOST ORIGIN_PORT <<< "${PARSED}"
+            if [[ -n "${ORIGIN_HOST}" && -n "${ORIGIN_PORT}" ]] && nc -z -G 2 "${ORIGIN_HOST}" "${ORIGIN_PORT}" >/dev/null 2>&1; then
+                BRANCH="$(git -C "${REPO_ROOT}" rev-parse --abbrev-ref HEAD)"
+                echo "[post-commit] Syncing ${BRANCH} to origin..."
+                git -C "${REPO_ROOT}" push origin "${BRANCH}" --tags || echo "[post-commit] Warning: origin push failed." >&2
+            fi
+        fi
     fi
 fi
